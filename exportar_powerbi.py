@@ -10,6 +10,12 @@ Credenciales: se leen de API/.env (BD5_GUAYAQUIL_DWH_*), con los mismos valores 
 
 import csv
 import os
+from pathlib import Path as _RutaEnv
+from dotenv import load_dotenv as _cargar_env
+
+# Las claves viven solo en API/.env (ignorado por git); nunca en el código
+_cargar_env(_RutaEnv(__file__).resolve().parent / "API" / ".env")
+
 from pathlib import Path
 
 import mysql.connector
@@ -43,7 +49,7 @@ def main() -> None:
         host="127.0.0.1",
         port=int(os.getenv("BD5_GUAYAQUIL_DWH_PORT", "3309")),
         user=os.getenv("BD5_GUAYAQUIL_DWH_USER", "root"),
-        password=os.getenv("BD5_GUAYAQUIL_DWH_PASSWORD", os.getenv("MARIADB_PASSWORD", "1597.MyHql")),
+        password=os.getenv("BD5_GUAYAQUIL_DWH_PASSWORD", os.getenv("MARIADB_PASSWORD", "")),
         database=os.getenv("BD5_GUAYAQUIL_DWH_DATABASE", "db_gye_dwh"),
         use_pure=True,
     )

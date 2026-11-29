@@ -12,12 +12,18 @@ Cumple al 100% con el Contrato Compartido del documento multi-máquina:
 
 from datetime import datetime
 import os
+from pathlib import Path as _RutaEnv
+from dotenv import load_dotenv as _cargar_env
+
+# Las claves viven solo en API/.env (ignorado por git); nunca en el código
+_cargar_env(_RutaEnv(__file__).resolve().parent / ".env")
+
 import mysql.connector
 import psycopg
 from pymongo import MongoClient
 
-MARIADB_PASS = os.getenv("MARIADB_PASSWORD", "1597.MyHql")
-PG_PASS = os.getenv("PGPASSWORD", "147852369.MyPost")
+MARIADB_PASS = os.getenv("MARIADB_PASSWORD", "")
+PG_PASS = os.getenv("PGPASSWORD", "")
 
 # Matriz obligatoria de 15 usuarios y 3 roles (Seguridad RBAC)
 ROLES_RBAC = ["rol_jefe", "rol_supervisor", "rol_operador"]

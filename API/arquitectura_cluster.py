@@ -20,6 +20,12 @@ from datetime import datetime, date
 from decimal import Decimal
 import json
 import os
+from pathlib import Path as _RutaEnv
+from dotenv import load_dotenv as _cargar_env
+
+# Las claves viven solo en API/.env (ignorado por git); nunca en el código
+_cargar_env(_RutaEnv(__file__).resolve().parent / ".env")
+
 import time
 from typing import Any
 from uuid import uuid4
@@ -33,8 +39,8 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(tags=["Clúster Híbrido Multi-Máquina (6 BDs + DBA + Agentes IA)"])
 
-MARIADB_PASS = os.getenv("MARIADB_PASSWORD", "1597.MyHql")
-PG_PASS = os.getenv("PGPASSWORD", "147852369.MyPost")
+MARIADB_PASS = os.getenv("MARIADB_PASSWORD", "")
+PG_PASS = os.getenv("PGPASSWORD", "")
 REPLICA_ID = os.getenv("API_REPLICA_ID", "api_lacava_1")
 
 USUARIOS_15_MAP = {
@@ -380,6 +386,25 @@ def _presets_erp(sede: str, bd: str, bitacora: str, motor: str) -> list[dict[str
 DBA_PRESETS["QUITO"] = _presets_erp("Quito", "lacava_quito :3307", "operaciones_agentes_ia", "mariadb")
 DBA_PRESETS["GUAYAQUIL"] = _presets_erp("Guayaquil", "licoreriadatabase :3307", "operaciones_agentes_ia", "mariadb")
 DBA_PRESETS["CUENCA"] = _presets_erp("Cuenca", "lacava_cuenca :5432", "operaciones_agentes_cloud", "postgresql")
+
+# BD-D comercial (actividad P3.3): fragmentos en los nodos del clúster (bases bdd_comercial y esquema bdd)
+DBA_PRESETS["GUAYAQUIL"] += [
+    {"label": "BD-D: catálogo de distribución de fragmentos (nodo principal)",
+     "sql": "SELECT relacion, fragmento, tipo, predicado, nodo, rol, motor, ubicacion FROM bdd_comercial.catalogo_distribucion "
+            "ORDER BY tipo, relacion, nodo;"},
+    {"label": "BD-D: clientes del fragmento Guayaquil",
+     "sql": "SELECT id_cliente, nombre, ciudad, telefono, email FROM bdd_comercial.clientes ORDER BY id_cliente LIMIT 15;"},
+]
+DBA_PRESETS["CUENCA"] += [
+    {"label": "BD-D: empleados de Cuenca + fragmento vertical de redes sociales",
+     "sql": "SELECT e.id_empleado, e.nombres, e.apellidos, e.cargo, e.ciudad, r.facebook, r.instagram FROM bdd.empleados e "
+            "JOIN bdd.emp_redes r ON r.id_empleado = e.id_empleado ORDER BY e.id_empleado LIMIT 12;"},
+]
+DBA_PRESETS["GUAYAQUIL_DWH"] += [
+    {"label": "BD-D: nodo Ambato · productos por categoría",
+     "sql": "SELECT categoria, COUNT(*) AS productos, SUM(stock) AS unidades, ROUND(AVG(precio), 2) AS precio_medio "
+            "FROM bdd_comercial.productos GROUP BY categoria;"},
+]
 for _sede, _tabla, _de in (("GUAYAQUIL", "replica_quito_log", "Quito"), ("CUENCA", "replica_guayaquil_log", "Guayaquil"),
                            ("QUITO", "replica_cuenca_log", "Cuenca")):
     DBA_PRESETS[_sede].append({

@@ -1,0 +1,484 @@
+{
+ "fecha": "2026-11-29T10:22:37",
+ "pruebas": [
+  {
+   "num": 1,
+   "criterio": "Conexión BD distribuida",
+   "explicacion": "El coordinador se conecta al nodo PRINCIPAL (Guayaquil, MariaDB) y a los alternos A (Cuenca, PostgreSQL) y B (Ambato, MariaDB). El PRINCIPAL guarda el diccionario de distribución: qué fragmento vive en qué nodo y con qué predicado.",
+   "pasos": [
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT @@hostname AS host, @@port AS puerto, @@version AS motor, DATABASE() AS base",
+     "salida": "+-----------------+--------+----------------+---------------+\n| host            | puerto | motor          | base          |\n+-----------------+--------+----------------+---------------+\n| DESKTOP-6JDT8Q0 | 3307   | 12.3.2-MariaDB | bdd_comercial |\n+-----------------+--------+----------------+---------------+\n1 row",
+     "ok": true,
+     "ms": 48.8,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT inet_server_port() AS puerto, split_part(version(), ',', 1) AS motor, current_database() AS base, current_schema() AS esquema",
+     "salida": "+--------+-----------------------------------+---------------+---------+\n| puerto | motor                             | base          | esquema |\n+--------+-----------------------------------+---------------+---------+\n| 5432   | PostgreSQL 18.3 on x86_64-windows | lacava_cuenca | bdd     |\n+--------+-----------------------------------+---------------+---------+\n1 row",
+     "ok": true,
+     "ms": 40.1,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT @@hostname AS host, @@port AS puerto, @@version AS motor, DATABASE() AS base",
+     "salida": "+-----------------+--------+----------------+---------------+\n| host            | puerto | motor          | base          |\n+-----------------+--------+----------------+---------------+\n| DESKTOP-6JDT8Q0 | 3309   | 12.3.2-MariaDB | bdd_comercial |\n+-----------------+--------+----------------+---------------+\n1 row",
+     "ok": true,
+     "ms": 67.1,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "Disponibilidad de los 4 nodos vista por el coordinador",
+     "salida": "GUAYAQUIL  PRINCIPAL  127.0.0.1:3307   DISPONIBLE\nCUENCA     ALTERNO A  127.0.0.1:5432   DISPONIBLE\nAMBATO     ALTERNO B  127.0.0.1:3309   DISPONIBLE\nQUITO      ALTERNO C  100.77.220.102:3307   NO DISPONIBLE (PC de escritorio apagada)",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT relacion, fragmento, tipo, predicado, nodo, rol FROM catalogo_distribucion ORDER BY tipo, relacion, nodo",
+     "salida": "+-------------+-----------------------+------------+----------------------------------------------------------------------+-----------+-----------+\n| relacion    | fragmento             | tipo       | predicado                                                            | nodo      | rol       |\n+-------------+-----------------------+------------+----------------------------------------------------------------------+-----------+-----------+\n| CLIENTES    | clientes_ambato       | HORIZONTAL | ciudad = 'Ambato'                                                    | AMBATO    | ALTERNO B |\n| CLIENTES    | clientes_cuenca       | HORIZONTAL | ciudad = 'Cuenca'                                                    | CUENCA    | ALTERNO A |\n| CLIENTES    | clientes_guayaquil    | HORIZONTAL | ciudad = 'Guayaquil'                                                 | GUAYAQUIL | PRINCIPAL |\n| CLIENTES    | clientes_quito        | HORIZONTAL | ciudad = 'Quito'                                                     | QUITO     | ALTERNO C |\n| EMPLEADOS   | empleados_ambato      | HORIZONTAL | ciudad = 'Ambato'                                                    | AMBATO    | ALTERNO B |\n| EMPLEADOS   | empleados_cuenca      | HORIZONTAL | ciudad = 'Cuenca'                                                    | CUENCA    | ALTERNO A |\n| EMPLEADOS   | empleados_guayaquil   | HORIZONTAL | ciudad = 'Guayaquil'                                                 | GUAYAQUIL | PRINCIPAL |\n| EMPLEADOS   | empleados_quito       | HORIZONTAL | ciudad = 'Quito'                                                     | QUITO     | ALTERNO C |\n| PRODUCTOS   | productos_ambato      | HORIZONTAL | categoria = 'ELECTRODOMESTICOS'                                      | AMBATO    | ALTERNO B |\n| PRODUCTOS   | productos_cuenca      | HORIZONTAL | categoria = 'MEDICINA'                                               | CUENCA    | ALTERNO A |\n| PRODUCTOS   | productos_guayaquil   | HORIZONTAL | categoria = 'ROPA'                                                   | GUAYAQUIL | PRINCIPAL |\n| PRODUCTOS   | productos_quito       | HORIZONTAL | categoria = 'ALIMENTOS'                                              | QUITO     | ALTERNO C |\n| PROVEEDORES | proveedores_ambato    | HORIZONTAL | ciudad = 'Ambato'                                                    | AMBATO    | ALTERNO B |\n| PROVEEDORES | proveedores_cuenca    | HORIZONTAL | ciudad = 'Cuenca'                                                    | CUENCA    | ALTERNO A |\n| PROVEEDORES | proveedores_guayaquil | HORIZONTAL | ciudad = 'Guayaquil'                                                 | GUAYAQUIL | PRINCIPAL |\n| PROVEEDORES | proveedores_quito     | HORIZONTAL | ciudad = 'Quito'                                                     | QUITO     | ALTERNO C |\n| EMPLEADOS   | emp_preguntas         | VERTICAL   | Preguntas y respuestas clave: id_empleado + pregunta, respuesta_hash | AMBATO    | ALTERNO B |\n| EMPLEADOS   | emp_redes             | VERTICAL   | Redes sociales: id_empleado + facebook, instagram, linkedin          | CUENCA    | ALTERNO A |\n| EMPLEADOS   | emp_huella            | VERTICAL   | Huella digital: id_empleado + huella_hash, dedo                      | GUAYAQUIL | PRINCIPAL |\n| EMPLEADOS   | emp_iris              | VERTICAL   | Iris del ojo: id_empleado + iris_hash, ojo                           | QUITO     | ALTERNO C |\n+-------------+-----------------------+------------+----------------------------------------------------------------------+-----------+-----------+\n20 rows",
+     "ok": true,
+     "ms": 53.7,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    }
+   ]
+  },
+  {
+   "num": 2,
+   "criterio": "INSERT distribuido",
+   "explicacion": "Se pide al coordinador insertar tres clientes; él aplica el predicado de fragmentación y escribe cada uno en su nodo (PRINCIPAL, A y B). La última línea intenta forzar un cliente de Quito en el nodo de Cuenca: el CHECK del fragmento lo rechaza.",
+   "pasos": [
+    {
+     "nodo": "COORDINADOR",
+     "sql": "insertar('clientes', {id_cliente: 9001, ciudad: 'Guayaquil', ...})",
+     "salida": "predicado ciudad = 'Guayaquil'  ->  fragmento clientes_guayaquil  ->  nodo GUAYAQUIL (PRINCIPAL)",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT id_cliente, nombre, ciudad FROM clientes WHERE id_cliente = 9001",
+     "salida": "+------------+-------------------------------+-----------+\n| id_cliente | nombre                        | ciudad    |\n+------------+-------------------------------+-----------+\n| 9001       | Cliente distribuido Guayaquil | Guayaquil |\n+------------+-------------------------------+-----------+\n1 row",
+     "ok": true,
+     "ms": 67.3,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "insertar('clientes', {id_cliente: 9002, ciudad: 'Cuenca', ...})",
+     "salida": "predicado ciudad = 'Cuenca'  ->  fragmento clientes_cuenca  ->  nodo CUENCA (ALTERNO A)",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT id_cliente, nombre, ciudad FROM clientes WHERE id_cliente = 9002",
+     "salida": "+------------+----------------------------+--------+\n| id_cliente | nombre                     | ciudad |\n+------------+----------------------------+--------+\n| 9002       | Cliente distribuido Cuenca | Cuenca |\n+------------+----------------------------+--------+\n1 row",
+     "ok": true,
+     "ms": 62.2,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "insertar('clientes', {id_cliente: 9003, ciudad: 'Ambato', ...})",
+     "salida": "predicado ciudad = 'Ambato'  ->  fragmento clientes_ambato  ->  nodo AMBATO (ALTERNO B)",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT id_cliente, nombre, ciudad FROM clientes WHERE id_cliente = 9003",
+     "salida": "+------------+----------------------------+--------+\n| id_cliente | nombre                     | ciudad |\n+------------+----------------------------+--------+\n| 9003       | Cliente distribuido Ambato | Ambato |\n+------------+----------------------------+--------+\n1 row",
+     "ok": true,
+     "ms": 68.4,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "INSERT INTO clientes (id_cliente, cedula, nombre, ciudad) VALUES (9004, '0102030405', 'Fila que no pertenece', 'Quito')",
+     "salida": "ERROR: el nuevo registro para la relación «clientes» viola la restricción «check» «clientes_ciudad_check»",
+     "ok": false,
+     "ms": 53.4,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    }
+   ]
+  },
+  {
+   "num": 3,
+   "criterio": "DELETE distribuido",
+   "explicacion": "El coordinador localiza en qué fragmento está cada cliente (la clave es única en toda la relación) y ejecuta el DELETE en ese nodo; la verificación se hace en el propio nodo: PRINCIPAL, A y B.",
+   "pasos": [
+    {
+     "nodo": "COORDINADOR",
+     "sql": "eliminar('clientes', 9001)",
+     "salida": "localizado en GUAYAQUIL (PRINCIPAL) -> DELETE ejecutado allí",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT COUNT(*) AS sigue_existiendo FROM clientes WHERE id_cliente = 9001",
+     "salida": "+------------------+\n| sigue_existiendo |\n+------------------+\n| 0                |\n+------------------+\n1 row",
+     "ok": true,
+     "ms": 49.9,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "eliminar('clientes', 9002)",
+     "salida": "localizado en CUENCA (ALTERNO A) -> DELETE ejecutado allí",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT COUNT(*) AS sigue_existiendo FROM clientes WHERE id_cliente = 9002",
+     "salida": "+------------------+\n| sigue_existiendo |\n+------------------+\n| 0                |\n+------------------+\n1 row",
+     "ok": true,
+     "ms": 38.4,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "eliminar('clientes', 9003)",
+     "salida": "localizado en AMBATO (ALTERNO B) -> DELETE ejecutado allí",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT COUNT(*) AS sigue_existiendo FROM clientes WHERE id_cliente = 9003",
+     "salida": "+------------------+\n| sigue_existiendo |\n+------------------+\n| 0                |\n+------------------+\n1 row",
+     "ok": true,
+     "ms": 43.8,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    }
+   ]
+  },
+  {
+   "num": 4,
+   "criterio": "UPDATE distribuido",
+   "explicacion": "Cada UPDATE va al nodo que guarda la fila. Si el cambio no altera el atributo de fragmentación (ciudad), la fila se queda en su nodo; si lo altera, la fila debe MOVERSE de fragmento, y eso se hace como transacción distribuida (prueba 6).",
+   "pasos": [
+    {
+     "nodo": "COORDINADOR",
+     "sql": "actualizar('clientes', 9005, telefono, email)",
+     "salida": "localizado en GUAYAQUIL -> UPDATE local",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT id_cliente, nombre, ciudad, telefono, email FROM clientes WHERE id_cliente = 9005",
+     "salida": "+------------+-------------------+-----------+------------+---------------------------+\n| id_cliente | nombre            | ciudad    | telefono   | email                     |\n+------------+-------------------+-----------+------------+---------------------------+\n| 9005       | Cliente Guayaquil | Guayaquil | 0998887777 | actualizado9005@correo.ec |\n+------------+-------------------+-----------+------------+---------------------------+\n1 row",
+     "ok": true,
+     "ms": 99.4,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "actualizar('clientes', 9006, telefono, email)",
+     "salida": "localizado en CUENCA -> UPDATE local",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT id_cliente, nombre, ciudad, telefono, email FROM clientes WHERE id_cliente = 9006",
+     "salida": "+------------+----------------+--------+------------+---------------------------+\n| id_cliente | nombre         | ciudad | telefono   | email                     |\n+------------+----------------+--------+------------+---------------------------+\n| 9006       | Cliente Cuenca | Cuenca | 0998887777 | actualizado9006@correo.ec |\n+------------+----------------+--------+------------+---------------------------+\n1 row",
+     "ok": true,
+     "ms": 31.8,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "actualizar('clientes', 9007, telefono, email)",
+     "salida": "localizado en AMBATO -> UPDATE local",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT id_cliente, nombre, ciudad, telefono, email FROM clientes WHERE id_cliente = 9007",
+     "salida": "+------------+----------------+--------+------------+---------------------------+\n| id_cliente | nombre         | ciudad | telefono   | email                     |\n+------------+----------------+--------+------------+---------------------------+\n| 9007       | Cliente Ambato | Ambato | 0998887777 | actualizado9007@correo.ec |\n+------------+----------------+--------+------------+---------------------------+\n1 row",
+     "ok": true,
+     "ms": 74.1,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    }
+   ]
+  },
+  {
+   "num": 5,
+   "criterio": "SELECT distribuido",
+   "explicacion": "Consultas LOCALES en cada nodo (solo ven su fragmento) y consultas GLOBALES del coordinador: la unión de los fragmentos horizontales y la reconstrucción de un empleado juntando su fila base con los atributos de seguridad guardados en otros nodos. El nodo Quito estaba apagado: la consulta global responde igual con los demás y lo informa (transparencia ante fallos parciales).",
+   "pasos": [
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT ciudad, COUNT(*) AS clientes FROM clientes GROUP BY ciudad",
+     "salida": "+-----------+----------+\n| ciudad    | clientes |\n+-----------+----------+\n| Guayaquil | 251      |\n+-----------+----------+\n1 row",
+     "ok": true,
+     "ms": 73.2,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT ciudad, COUNT(*) AS clientes FROM clientes GROUP BY ciudad",
+     "salida": "+--------+----------+\n| ciudad | clientes |\n+--------+----------+\n| Cuenca | 251      |\n+--------+----------+\n1 row",
+     "ok": true,
+     "ms": 37.8,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT ciudad, COUNT(*) AS clientes FROM clientes GROUP BY ciudad",
+     "salida": "+--------+----------+\n| ciudad | clientes |\n+--------+----------+\n| Ambato | 251      |\n+--------+----------+\n1 row",
+     "ok": true,
+     "ms": 47.7,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "SELECT global = UNION ALL de los fragmentos horizontales de CLIENTES",
+     "salida": "+-----------+-----------+----------+\n| nodo      | ciudad    | clientes |\n+-----------+-----------+----------+\n| GUAYAQUIL | Guayaquil | 251      |\n| CUENCA    | Cuenca    | 251      |\n| AMBATO    | Ambato    | 251      |\n+-----------+-----------+----------+\n3 rows\nEstado de los nodos: GUAYAQUIL: OK 0.7 ms · CUENCA: OK 1.3 ms · AMBATO: OK 0.6 ms · QUITO: NO DISPONIBLE (ConnectionTimeoutError)",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "SELECT global de PRODUCTOS (fragmentación horizontal por categoría)",
+     "salida": "+-----------+-------------------+-----------+----------+\n| nodo      | categoria         | productos | unidades |\n+-----------+-------------------+-----------+----------+\n| GUAYAQUIL | ROPA              | 250       | 51258.00 |\n| CUENCA    | MEDICINA          | 250       | 51572    |\n| AMBATO    | ELECTRODOMESTICOS | 250       | 49158.00 |\n+-----------+-------------------+-----------+----------+\n3 rows",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "Empleado 3 reconstruido: JOIN por id_empleado de los fragmentos vertical y horizontal",
+     "salida": "Fila base (fragmento horizontal) en GUAYAQUIL: (3, 'Xavier', 'Duque Castillo', 'Bodeguero', 'Guayaquil')\nHuella digital                 (GUAYAQUIL · emp_huella   ): 6743ef663e739e2ef5632437…\nRedes sociales                 (CUENCA    · emp_redes    ): fb.com/empleado3\nPreguntas y respuestas clave   (AMBATO    · emp_preguntas): ¿Su comida favorita?\nIris del ojo                   (QUITO     · emp_iris     ): NO DISPONIBLE (nodo apagado)",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    }
+   ]
+  },
+  {
+   "num": 6,
+   "criterio": "TRANSACTION distribuida",
+   "explicacion": "Mover un empleado de ciudad cambia su fragmento: hay que borrarlo en un nodo e insertarlo en otro como UNA sola transacción. Se usa commit en dos fases (XA en MariaDB). Si un nodo falla, se deshace en ambos y el empleado no se pierde ni se duplica.",
+   "pasos": [
+    {
+     "nodo": "COORDINADOR",
+     "sql": "Traslado del empleado 9008: Cuenca (A) -> Ambato (B)",
+     "salida": "FASE 1  Ambato (MariaDB): XA START · INSERT en empleados (ciudad='Ambato') · XA END · XA PREPARE  -> vota SÍ\n        Cuenca (PostgreSQL): BEGIN · DELETE en empleados (ciudad='Cuenca')                -> vota SÍ\nFASE 2  XA COMMIT en Ambato · COMMIT en Cuenca",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT COUNT(*) AS empleado_9008_en_cuenca FROM empleados WHERE id_empleado = 9008",
+     "salida": "+-------------------------+\n| empleado_9008_en_cuenca |\n+-------------------------+\n| 0                       |\n+-------------------------+\n1 row",
+     "ok": true,
+     "ms": 44.6,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT id_empleado, nombres, apellidos, ciudad FROM empleados WHERE id_empleado = 9008",
+     "salida": "+-------------+---------+-----------------+--------+\n| id_empleado | nombres | apellidos       | ciudad |\n+-------------+---------+-----------------+--------+\n| 9008        | Mateo   | Traslado Prueba | Ambato |\n+-------------+---------+-----------------+--------+\n1 row",
+     "ok": true,
+     "ms": 44.8,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    },
+    {
+     "nodo": "COORDINADOR",
+     "sql": "Traslado con error: Ambato borra (preparado) pero Cuenca rechaza la fila",
+     "salida": "Cuenca: ERROR el nuevo registro para la relación «empleados» viola la restricción «check» «empleados_ciudad_check»\n-> el coordinador decide GLOBAL ROLLBACK: XA ROLLBACK en Ambato · ROLLBACK en Cuenca",
+     "ok": true,
+     "ms": 0,
+     "prompt": "Coordinador BD-D (Python)"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT id_empleado, ciudad FROM empleados WHERE id_empleado = 9008",
+     "salida": "+-------------+--------+\n| id_empleado | ciudad |\n+-------------+--------+\n| 9008        | Ambato |\n+-------------+--------+\n1 row",
+     "ok": true,
+     "ms": 79.5,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT COUNT(*) AS empleado_9008_en_cuenca FROM empleados WHERE id_empleado = 9008",
+     "salida": "+-------------------------+\n| empleado_9008_en_cuenca |\n+-------------------------+\n| 0                       |\n+-------------------------+\n1 row",
+     "ok": true,
+     "ms": 53.3,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    }
+   ]
+  },
+  {
+   "num": 7,
+   "criterio": "VIEW en BD-D",
+   "explicacion": "La vista v_empleados_seguridad une 2 tablas en cada nodo: su fragmento horizontal de EMPLEADOS y su fragmento vertical de seguridad (huella en Guayaquil, redes en Cuenca, preguntas clave en Ambato). Misma definición en el PRINCIPAL y en los alternos.",
+   "pasos": [
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT pg_get_viewdef('bdd.v_empleados_seguridad'::regclass, true) AS definicion_en_cuenca",
+     "salida": "+-------------------------------------------------------------------------------------------------------------------------------------------------------------------+\n| definicion_en_cuenca                                                                                                                                              |\n+-------------------------------------------------------------------------------------------------------------------------------------------------------------------+\n| SELECT e.id_empleado, e.nombres, e.apellidos, e.cargo, e.ciudad, v.facebook AS dato_seguridad FROM empleados e JOIN emp_redes v ON v.id_empleado = e.id_empleado; |\n+-------------------------------------------------------------------------------------------------------------------------------------------------------------------+\n1 row",
+     "ok": true,
+     "ms": 48.8,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT id_empleado, nombres, apellidos, ciudad, dato_seguridad FROM v_empleados_seguridad ORDER BY id_empleado LIMIT 3",
+     "salida": "+-------------+---------+-------------------+-----------+------------------------------------------------------------------+\n| id_empleado | nombres | apellidos         | ciudad    | dato_seguridad                                                   |\n+-------------+---------+-------------------+-----------+------------------------------------------------------------------+\n| 3           | Xavier  | Duque Castillo    | Guayaquil | 6743ef663e739e2ef56324373a34525779774a53d386ef4030d1e534f5c149ef |\n| 7           | Daniela | Jaramillo Vásquez | Guayaquil | 03526b045a91920bd2a35d91d77129be5469167096c579121eae6ec751ec8d3b |\n| 11          | Diego   | Andrade Ríos      | Guayaquil | ee367049f8a4d447a5d93223cf45f9b01fe389387f2be59cd37fd9242da47b6b |\n+-------------+---------+-------------------+-----------+------------------------------------------------------------------+\n3 rows",
+     "ok": true,
+     "ms": 62.9,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT id_empleado, nombres, apellidos, ciudad, dato_seguridad FROM v_empleados_seguridad ORDER BY id_empleado LIMIT 3",
+     "salida": "+-------------+---------+-------------------+--------+-------------------+\n| id_empleado | nombres | apellidos         | ciudad | dato_seguridad    |\n+-------------+---------+-------------------+--------+-------------------+\n| 4           | Sofía   | López Ríos        | Cuenca | fb.com/empleado4  |\n| 8           | Daniela | Espinoza Quintero | Cuenca | fb.com/empleado8  |\n| 12          | Paola   | Mora Herrera      | Cuenca | fb.com/empleado12 |\n+-------------+---------+-------------------+--------+-------------------+\n3 rows",
+     "ok": true,
+     "ms": 47.9,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT id_empleado, nombres, apellidos, ciudad, dato_seguridad FROM v_empleados_seguridad ORDER BY id_empleado LIMIT 3",
+     "salida": "+-------------+---------+------------------+--------+--------------------------------+\n| id_empleado | nombres | apellidos        | ciudad | dato_seguridad                 |\n+-------------+---------+------------------+--------+--------------------------------+\n| 1           | Tomás   | Quintero López   | Ambato | ¿Nombre de su primera mascota? |\n| 5           | Tomás   | Benítez Castillo | Ambato | ¿Nombre de su primera mascota? |\n| 9           | Luis    | Zambrano Mora    | Ambato | ¿Ciudad donde nació su madre?  |\n+-------------+---------+------------------+--------+--------------------------------+\n3 rows",
+     "ok": true,
+     "ms": 60.5,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    }
+   ]
+  },
+  {
+   "num": 8,
+   "criterio": "TRIGGER en BD-D",
+   "explicacion": "Cada nodo tiene un trigger de bitácora sobre su fragmento de CLIENTES (INSERT, UPDATE y DELETE). Las operaciones distribuidas de las pruebas 2 a 4 y las nuevas inserciones quedaron registradas en la bitácora del nodo donde ocurrieron.",
+   "pasos": [
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT trigger_name, event_manipulation, action_timing FROM information_schema.triggers WHERE event_object_schema = 'bdd' AND event_object_table = 'clientes' ORDER BY event_manipulation",
+     "salida": "+-----------------------+--------------------+---------------+\n| trigger_name          | event_manipulation | action_timing |\n+-----------------------+--------------------+---------------+\n| trg_bitacora_clientes | DELETE             | AFTER         |\n| trg_bitacora_clientes | INSERT             | AFTER         |\n| trg_bitacora_clientes | UPDATE             | AFTER         |\n+-----------------------+--------------------+---------------+\n3 rows",
+     "ok": true,
+     "ms": 43.2,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT TRIGGER_NAME, EVENT_MANIPULATION, ACTION_TIMING FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = 'bdd_comercial' ORDER BY EVENT_MANIPULATION",
+     "salida": "+------------------------------+--------------------+---------------+\n| TRIGGER_NAME                 | EVENT_MANIPULATION | ACTION_TIMING |\n+------------------------------+--------------------+---------------+\n| trg_bitacora_clientes_delete | DELETE             | AFTER         |\n| trg_bitacora_clientes_insert | INSERT             | AFTER         |\n| trg_bitacora_clientes_update | UPDATE             | AFTER         |\n+------------------------------+--------------------+---------------+\n3 rows",
+     "ok": true,
+     "ms": 57.5,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    },
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT tabla, accion, id_registro, usuario, fecha_hora FROM bitacora WHERE id_registro BETWEEN 9001 AND 9010 ORDER BY id_bitacora",
+     "salida": "+----------+--------+-------------+----------------+---------------------+\n| tabla    | accion | id_registro | usuario        | fecha_hora          |\n+----------+--------+-------------+----------------+---------------------+\n| clientes | INSERT | 9001        | root@localhost | 2026-11-29 10:22:16 |\n| clientes | DELETE | 9001        | root@localhost | 2026-11-29 10:22:17 |\n| clientes | INSERT | 9005        | root@localhost | 2026-11-29 10:22:18 |\n| clientes | UPDATE | 9005        | root@localhost | 2026-11-29 10:22:18 |\n+----------+--------+-------------+----------------+---------------------+\n4 rows",
+     "ok": true,
+     "ms": 48.1,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT tabla, accion, id_registro, usuario, fecha_hora FROM bitacora WHERE id_registro BETWEEN 9001 AND 9010 ORDER BY id_bitacora",
+     "salida": "+----------+--------+-------------+----------+----------------------------+\n| tabla    | accion | id_registro | usuario  | fecha_hora                 |\n+----------+--------+-------------+----------+----------------------------+\n| clientes | INSERT | 9002        | postgres | 2026-11-29 10:22:17.072150 |\n| clientes | DELETE | 9002        | postgres | 2026-11-29 10:22:17.958510 |\n| clientes | INSERT | 9006        | postgres | 2026-11-29 10:22:18.618201 |\n| clientes | UPDATE | 9006        | postgres | 2026-11-29 10:22:19.401556 |\n| clientes | INSERT | 9009        | postgres | 2026-11-29 10:22:36.875078 |\n+----------+--------+-------------+----------+----------------------------+\n5 rows",
+     "ok": true,
+     "ms": 34.8,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT tabla, accion, id_registro, usuario, fecha_hora FROM bitacora WHERE id_registro BETWEEN 9001 AND 9010 ORDER BY id_bitacora",
+     "salida": "+----------+--------+-------------+----------------+---------------------+\n| tabla    | accion | id_registro | usuario        | fecha_hora          |\n+----------+--------+-------------+----------------+---------------------+\n| clientes | INSERT | 9003        | root@localhost | 2026-11-29 10:22:17 |\n| clientes | DELETE | 9003        | root@localhost | 2026-11-29 10:22:18 |\n| clientes | INSERT | 9007        | root@localhost | 2026-11-29 10:22:18 |\n| clientes | UPDATE | 9007        | root@localhost | 2026-11-29 10:22:19 |\n| clientes | INSERT | 9010        | root@localhost | 2026-11-29 10:22:36 |\n+----------+--------+-------------+----------------+---------------------+\n5 rows",
+     "ok": true,
+     "ms": 47.2,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    }
+   ]
+  },
+  {
+   "num": 9,
+   "criterio": "ROLES y USUARIOS en BD-D",
+   "explicacion": "En cada nodo existe el rol rol_bdd_consulta (solo SELECT sobre la BD distribuida) y el usuario bdd_analista con ese rol. Conectado como bdd_analista, consulta en Cuenca (PostgreSQL) y en Ambato (MariaDB), pero el DELETE se rechaza en ambos.",
+   "pasos": [
+    {
+     "nodo": "GUAYAQUIL",
+     "sql": "SELECT User AS usuario_o_rol, Host, is_role FROM mysql.user WHERE User IN ('rol_bdd_consulta', 'bdd_analista') ORDER BY is_role DESC, Host",
+     "salida": "+------------------+-----------+---------+\n| usuario_o_rol    | Host      | is_role |\n+------------------+-----------+---------+\n| rol_bdd_consulta |           | Y       |\n| bdd_analista     | %         | N       |\n| bdd_analista     | localhost | N       |\n+------------------+-----------+---------+\n3 rows",
+     "ok": true,
+     "ms": 66.0,
+     "prompt": "MariaDB [PRINCIPAL · GUAYAQUIL :3307]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT r.rolname AS rol, r.rolcanlogin AS puede_entrar, string_agg(m.rolname, ', ') AS miembro_de FROM pg_roles r LEFT JOIN pg_auth_members am ON am.member = r.oid LEFT JOIN pg_roles m ON m.oid = am.roleid WHERE r.rolname IN ('rol_bdd_consulta', 'bdd_analista') GROUP BY r.rolname, r.rolcanlogin",
+     "salida": "+------------------+--------------+------------------+\n| rol              | puede_entrar | miembro_de       |\n+------------------+--------------+------------------+\n| bdd_analista     | True         | rol_bdd_consulta |\n| rol_bdd_consulta | False        | NULL             |\n+------------------+--------------+------------------+\n2 rows",
+     "ok": true,
+     "ms": 44.0,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432]"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT User AS usuario_o_rol, Host, is_role FROM mysql.user WHERE User IN ('rol_bdd_consulta', 'bdd_analista') ORDER BY is_role DESC, Host",
+     "salida": "+------------------+-----------+---------+\n| usuario_o_rol    | Host      | is_role |\n+------------------+-----------+---------+\n| rol_bdd_consulta |           | Y       |\n| bdd_analista     | %         | N       |\n| bdd_analista     | localhost | N       |\n+------------------+-----------+---------+\n3 rows",
+     "ok": true,
+     "ms": 60.8,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309]"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "SELECT current_user AS conectado_como, COUNT(*) AS clientes_visibles FROM clientes",
+     "salida": "+----------------+-------------------+\n| conectado_como | clientes_visibles |\n+----------------+-------------------+\n| bdd_analista   | 252               |\n+----------------+-------------------+\n1 row",
+     "ok": true,
+     "ms": 48.3,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432] (bdd_analista)"
+    },
+    {
+     "nodo": "CUENCA",
+     "sql": "DELETE FROM clientes WHERE id_cliente = 9009",
+     "salida": "ERROR: permiso denegado a la tabla clientes",
+     "ok": false,
+     "ms": 143.5,
+     "prompt": "PostgreSQL [ALTERNO A · CUENCA :5432] (bdd_analista)"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "SELECT CURRENT_USER() AS conectado_como, CURRENT_ROLE() AS rol_activo, COUNT(*) AS clientes_visibles FROM clientes",
+     "salida": "+------------------------+------------------+-------------------+\n| conectado_como         | rol_activo       | clientes_visibles |\n+------------------------+------------------+-------------------+\n| bdd_analista@localhost | rol_bdd_consulta | 252               |\n+------------------------+------------------+-------------------+\n1 row",
+     "ok": true,
+     "ms": 51.7,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309] (bdd_analista)"
+    },
+    {
+     "nodo": "AMBATO",
+     "sql": "DELETE FROM clientes WHERE id_cliente = 9010",
+     "salida": "ERROR: 1142 (42000): DELETE command denied to user 'bdd_analista'@'localhost' for table `bdd_comercial`.`clientes`",
+     "ok": false,
+     "ms": 46.0,
+     "prompt": "MariaDB [ALTERNO B · AMBATO :3309] (bdd_analista)"
+    }
+   ]
+  }
+ ]
+}

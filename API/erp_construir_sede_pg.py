@@ -12,6 +12,12 @@ Uso:  python API/erp_construir_sede_pg.py [--reemplazar]
 """
 
 import os
+from pathlib import Path as _RutaEnv
+from dotenv import load_dotenv as _cargar_env
+
+# Las claves viven solo en API/.env (ignorado por git); nunca en el código
+_cargar_env(_RutaEnv(__file__).resolve().parent / ".env")
+
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +28,7 @@ import psycopg
 import erp_sedes
 
 PG_BIN = Path(r"C:\Program Files\PostgreSQL\18\bin")
-PG_PASS = os.getenv("PGPASSWORD") or os.getenv("PG_PASS") or "147852369.MyPost"
+PG_PASS = os.getenv("PGPASSWORD") or os.getenv("PG_PASS") or ""
 PG = {"host": "127.0.0.1", "port": 5432, "user": "postgres", "password": PG_PASS}
 FUENTE_PG = "licoreria_api_test"
 DESTINO = "lacava_cuenca"

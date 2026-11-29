@@ -81,10 +81,10 @@ En cada uno de los **5 Módulos del Negocio (`C`, `I`, `V`, `TH`, `Ctbl`)** exis
 ## 4. CREDENCIALES ADMINISTRATIVAS DE LOS MOTORES FÍSICOS (PARA HEIDISQL / PGADMIN / COMPASS / POWER BI)
 
 - **MariaDB (BD 1 `:3307`, BD 3 `:3308`, BD 4 `:3306`, BD 5 `:3309`):**
-  - Usuario Root del Motor: `root` | Contraseña: `1597.MyHql`
+  - Usuario Root del Motor: `root` | Contraseña: definida en `API/.env` (no se publica)
   - También puedes entrar a HeidiSQL con cualquiera de los 17 usuarios de la tabla superior y su respectiva contraseña (ej. `v_jefe` / `VentasJefe2026*` o `dba` / `LaCavaDba2026*`).
 - **MongoDB (BD 2 `:27017`):**
   - URI: `mongodb://100.77.220.102:27017/quito_nosql_mongo` (o `mongodb://127.0.0.1:27017/quito_nosql_mongo`)
 - **PostgreSQL 18 / Supabase (BD 6 `:5432`):**
-  - Local Mirror: Host `127.0.0.1` | Puerto `5432` | Base `cloud_cuenca_loja` | Usuario `postgres` | Contraseña `147852369.MyPost`
-  - Supabase Pooler: Host `aws-0-us-east-1.pooler.supabase.com` | Puerto `5432` | Usuario `postgres.izyglalrpkhidyhkgknz` | Contraseña `1471581269.Kjs`
+  - Local Mirror: Host `127.0.0.1` | Puerto `5432` | Base `cloud_cuenca_loja` | Usuario `postgres` | Contraseña definida en `API/.env` (no se publica)
+  - Supabase Pooler: Host `aws-0-us-east-1.pooler.supabase.com` | Puerto `5432` | Usuario `postgres.izyglalrpkhidyhkgknz` | Contraseña definida en `API/.env` (no se publica)

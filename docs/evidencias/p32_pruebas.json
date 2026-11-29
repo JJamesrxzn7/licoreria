@@ -1,0 +1,405 @@
+{
+ "fecha": "2026-11-29T10:17:38",
+ "pruebas": [
+  {
+   "num": 1,
+   "criterio": "Configuración Server 1 de clúster (MAESTRO)",
+   "explicacion": "El servidor 1 es una instancia MariaDB propia (datadir y puerto propios) con el registro binario activo en formato ROW: cada cambio confirmado queda en el binlog para enviarlo al esclavo. SHOW MASTER STATUS muestra el archivo y la posición actual.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "SELECT @@hostname AS host, @@port AS puerto, @@server_id AS server_id, @@version AS version, @@log_bin AS binlog, @@binlog_format AS formato, @@read_only AS solo_lectura",
+     "salida": "+-----------------+--------+-----------+--------------------+--------+---------+--------------+\n| host            | puerto | server_id | version            | binlog | formato | solo_lectura |\n+-----------------+--------+-----------+--------------------+--------+---------+--------------+\n| DESKTOP-6JDT8Q0 | 3310   | 1         | 12.3.2-MariaDB-log | 1      | ROW     | OFF          |\n+-----------------+--------+-----------+--------------------+--------+---------+--------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.6,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "SHOW MASTER STATUS",
+     "salida": "+-------------------+----------+--------------+------------------+-----------------+\n| File              | Position | Binlog_Do_DB | Binlog_Ignore_DB | Gtid_Binlog_Pos |\n+-------------------+----------+--------------+------------------+-----------------+\n| bdp-binlog.000004 | 691391   |              |                  | 0-1-109         |\n+-------------------+----------+--------------+------------------+-----------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.6,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    }
+   ],
+   "retardo_ms": null
+  },
+  {
+   "num": 2,
+   "criterio": "Configuración Server 2 de clúster (ESCLAVO)",
+   "explicacion": "El servidor 2 es otra instancia MariaDB en solo lectura (read_only=1) conectada al maestro con un usuario exclusivo de replicación (REPLICATION SLAVE) y GTID. Sus dos hilos trabajan: el de E/S descarga el binlog del maestro y el SQL lo aplica.",
+   "pasos": [
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT @@hostname AS host, @@port AS puerto, @@server_id AS server_id, @@version AS version, @@read_only AS solo_lectura",
+     "salida": "+-----------------+--------+-----------+--------------------+--------------+\n| host            | puerto | server_id | version            | solo_lectura |\n+-----------------+--------+-----------+--------------------+--------------+\n| DESKTOP-6JDT8Q0 | 3311   | 2         | 12.3.2-MariaDB-log | ON           |\n+-----------------+--------+-----------+--------------------+--------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.5,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SHOW SLAVE STATUS\\G",
+     "salida": "             Master_Host: 127.0.0.1\n             Master_Port: 3310\n             Master_User: replicador\n        Slave_IO_Running: Yes\n       Slave_SQL_Running: Yes\n              Using_Gtid: Slave_Pos\n             Gtid_IO_Pos: 0-1-109\n   Seconds_Behind_Master: 0\n           Last_IO_Error: \n          Last_SQL_Error: ",
+     "ok": true,
+     "ms": 0,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": null
+  },
+  {
+   "num": 3,
+   "criterio": "INSERT en BD-P",
+   "explicacion": "Se inserta un cliente en el MAESTRO y se consulta en el ESCLAVO, que no recibió ninguna orden directa.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "INSERT INTO clientes (id_cliente, cedula, nombres, apellidos, ciudad, telefono, id_sucursal) VALUES (1001, '1712345678', 'Jeremy', 'Ramírez Murillo', 'Quito', '0991234567', 1)",
+     "salida": "Query OK, 1 row(s) affected",
+     "ok": true,
+     "ms": 0.9,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT id_cliente, cedula, nombres, apellidos, ciudad FROM clientes WHERE id_cliente = 1001",
+     "salida": "+------------+------------+---------+-----------------+--------+\n| id_cliente | cedula     | nombres | apellidos       | ciudad |\n+------------+------------+---------+-----------------+--------+\n| 1001       | 1712345678 | Jeremy  | Ramírez Murillo | Quito  |\n+------------+------------+---------+-----------------+--------+\n1 row in set",
+     "ok": true,
+     "ms": 0.6,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": 70.9
+  },
+  {
+   "num": 4,
+   "criterio": "DELETE en BD-P",
+   "explicacion": "Se crea un cliente de prueba (1002), se confirma que el ESCLAVO lo tiene, se elimina en el MAESTRO y en el ESCLAVO desaparece; el cliente 1001 del INSERT sigue ahí.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "INSERT INTO clientes (id_cliente, cedula, nombres, apellidos, ciudad, telefono, id_sucursal) VALUES (1002, '0912345670', 'Cliente', 'De Prueba', 'Guayaquil', '0990000000', 2)",
+     "salida": "Query OK, 1 row(s) affected",
+     "ok": true,
+     "ms": 1.1,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT id_cliente, nombres, apellidos FROM clientes WHERE id_cliente = 1002",
+     "salida": "+------------+---------+-----------+\n| id_cliente | nombres | apellidos |\n+------------+---------+-----------+\n| 1002       | Cliente | De Prueba |\n+------------+---------+-----------+\n1 row in set",
+     "ok": true,
+     "ms": 0.5,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "DELETE FROM clientes WHERE id_cliente = 1002",
+     "salida": "Query OK, 1 row(s) affected",
+     "ok": true,
+     "ms": 1.0,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT (SELECT COUNT(*) FROM clientes WHERE id_cliente = 1002) AS existe_1002, (SELECT COUNT(*) FROM clientes) AS total_clientes",
+     "salida": "+-------------+----------------+\n| existe_1002 | total_clientes |\n+-------------+----------------+\n| 0           | 1001           |\n+-------------+----------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.7,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": 57.5
+  },
+  {
+   "num": 5,
+   "criterio": "UPDATE en BD-P",
+   "explicacion": "Se cambia el teléfono y la ciudad del cliente 1001 en el MAESTRO; el ESCLAVO muestra los valores nuevos.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "UPDATE clientes SET telefono = '0987654321', ciudad = 'Cuenca' WHERE id_cliente = 1001",
+     "salida": "Query OK, 1 row(s) affected",
+     "ok": true,
+     "ms": 1.4,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT id_cliente, nombres, ciudad, telefono FROM clientes WHERE id_cliente = 1001",
+     "salida": "+------------+---------+--------+------------+\n| id_cliente | nombres | ciudad | telefono   |\n+------------+---------+--------+------------+\n| 1001       | Jeremy  | Cuenca | 0987654321 |\n+------------+---------+--------+------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.5,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": 63.8
+  },
+  {
+   "num": 6,
+   "criterio": "TRANSACTION en BD-P",
+   "explicacion": "Una transferencia de $500 entre dos cuentas es una sola transacción: dos UPDATE y dos INSERT que se confirman juntos. El esclavo recibe la transacción completa (nunca la mitad). Luego, una transferencia que dejaría saldo negativo viola la regla CHECK, se hace ROLLBACK y no llega nada al esclavo: el binlog solo registra transacciones confirmadas.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "START TRANSACTION;\nUPDATE cuentas SET saldo = saldo - 500 WHERE id_cuenta = 2;\nUPDATE cuentas SET saldo = saldo + 500 WHERE id_cuenta = 3;\nINSERT INTO movimientos (id_cuenta, tipo, monto, detalle) VALUES (2, 'TRANSFERENCIA', -500, 'Transferencia a cuenta 3'),\n                                                               (3, 'TRANSFERENCIA',  500, 'Transferencia desde cuenta 2');\nCOMMIT;",
+     "salida": "Saldos antes en el MAESTRO: cuenta 2: 12759.31, cuenta 3: 1010.76\nQuery OK · COMMIT",
+     "ok": true,
+     "ms": 0,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT c.id_cuenta, c.saldo, m.tipo, m.monto, m.detalle FROM cuentas c JOIN movimientos m ON m.id_cuenta = c.id_cuenta WHERE c.id_cuenta IN (2, 3) ORDER BY c.id_cuenta",
+     "salida": "+-----------+----------+---------------+---------+------------------------------+\n| id_cuenta | saldo    | tipo          | monto   | detalle                      |\n+-----------+----------+---------------+---------+------------------------------+\n| 2         | 12259.31 | TRANSFERENCIA | -500.00 | Transferencia a cuenta 3     |\n| 3         | 1510.76  | TRANSFERENCIA | 500.00  | Transferencia desde cuenta 2 |\n+-----------+----------+---------------+---------+------------------------------+\n2 rows in set",
+     "ok": true,
+     "ms": 0.8,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "START TRANSACTION;\nUPDATE cuentas SET saldo = saldo + 999999 WHERE id_cuenta = 5;   -- se aplica...\nUPDATE cuentas SET saldo = saldo - 999999 WHERE id_cuenta = 4;   -- ...pero esto viola CHECK (saldo >= 0)\nROLLBACK;                                                       -- se deshace también lo primero",
+     "salida": "ERROR: 4025 (23000): CONSTRAINT `cuentas.saldo` failed for `banca`.`cuentas`\nROLLBACK: la transacción completa se deshizo",
+     "ok": true,
+     "ms": 0,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT id_cuenta, saldo FROM cuentas WHERE id_cuenta IN (4, 5) ORDER BY id_cuenta",
+     "salida": "+-----------+----------+\n| id_cuenta | saldo    |\n+-----------+----------+\n| 4         | 17327.81 |\n| 5         | 13402.69 |\n+-----------+----------+\n2 rows in set",
+     "ok": true,
+     "ms": 0.6,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": 43.8
+  },
+  {
+   "num": 7,
+   "criterio": "VIEW en BD-P",
+   "explicacion": "La vista une 2 tablas (sucursales y cuentas). Se crea en el MAESTRO; la sentencia CREATE VIEW viaja en el binlog y el ESCLAVO tiene la misma vista, que responde con sus propios datos replicados.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "CREATE OR REPLACE VIEW v_cuentas_por_sucursal AS\nSELECT s.id_sucursal, s.nombre AS sucursal, s.ciudad, COUNT(c.id_cuenta) AS cuentas, SUM(c.saldo) AS saldo_total\nFROM sucursales s JOIN cuentas c ON c.id_sucursal = s.id_sucursal\nGROUP BY s.id_sucursal, s.nombre, s.ciudad",
+     "salida": "Query OK, 0 row(s) affected",
+     "ok": true,
+     "ms": 6.4,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT TABLE_NAME, VIEW_DEFINITION LIKE '%join%' AS une_tablas FROM information_schema.VIEWS WHERE TABLE_SCHEMA = 'banca'",
+     "salida": "+------------------------+------------+\n| TABLE_NAME             | une_tablas |\n+------------------------+------------+\n| v_cuentas_por_sucursal | 1          |\n+------------------------+------------+\n1 row in set",
+     "ok": true,
+     "ms": 5.5,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT * FROM v_cuentas_por_sucursal ORDER BY saldo_total DESC LIMIT 5",
+     "salida": "+-------------+-------------------------+------------+---------+-------------+\n| id_sucursal | sucursal                | ciudad     | cuentas | saldo_total |\n+-------------+-------------------------+------------+---------+-------------+\n| 9           | Sucursal Portoviejo 009 | Portoviejo | 16      | 237775.24   |\n| 10          | Sucursal Quito 010      | Quito      | 15      | 232321.80   |\n| 14          | Sucursal Loja 014       | Loja       | 16      | 232165.17   |\n| 28          | Sucursal Riobamba 028   | Riobamba   | 14      | 227413.88   |\n| 87          | Sucursal Ibarra 087     | Ibarra     | 18      | 224636.30   |\n+-------------+-------------------------+------------+---------+-------------+\n5 rows in set",
+     "ok": true,
+     "ms": 6.3,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": null
+  },
+  {
+   "num": 8,
+   "criterio": "TRIGGER en BD-P",
+   "explicacion": "El trigger audita cada cambio de saldo. Se crea en el MAESTRO y existe también en el ESCLAVO. Con replicación ROW el esclavo no vuelve a disparar el trigger: recibe la fila de auditoría ya generada por el maestro, así no se duplica.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "CREATE OR REPLACE TRIGGER trg_auditoria_saldo AFTER UPDATE ON cuentas FOR EACH ROW\n  INSERT INTO auditoria_saldos (id_cuenta, saldo_anterior, saldo_nuevo, usuario)\n  VALUES (NEW.id_cuenta, OLD.saldo, NEW.saldo, CURRENT_USER())",
+     "salida": "Query OK, 0 row(s) affected",
+     "ok": true,
+     "ms": 7.0,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "UPDATE cuentas SET saldo = saldo + 120.50 WHERE id_cuenta = 10",
+     "salida": "Query OK, 1 row(s) affected",
+     "ok": true,
+     "ms": 2.7,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT TRIGGER_NAME, EVENT_MANIPULATION, EVENT_OBJECT_TABLE, ACTION_TIMING FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = 'banca'",
+     "salida": "+---------------------+--------------------+--------------------+---------------+\n| TRIGGER_NAME        | EVENT_MANIPULATION | EVENT_OBJECT_TABLE | ACTION_TIMING |\n+---------------------+--------------------+--------------------+---------------+\n| trg_auditoria_saldo | UPDATE             | cuentas            | AFTER         |\n+---------------------+--------------------+--------------------+---------------+\n1 row in set",
+     "ok": true,
+     "ms": 14.7,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT id_cuenta, saldo_anterior, saldo_nuevo, usuario, fecha_hora FROM auditoria_saldos WHERE id_cuenta = 10",
+     "salida": "+-----------+----------------+-------------+----------------+---------------------+\n| id_cuenta | saldo_anterior | saldo_nuevo | usuario        | fecha_hora          |\n+-----------+----------------+-------------+----------------+---------------------+\n| 10        | 15638.76       | 15759.26    | root@localhost | 2026-11-29 10:17:27 |\n+-----------+----------------+-------------+----------------+---------------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.8,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": 46.6
+  },
+  {
+   "num": 9,
+   "criterio": "ROLES y USUARIOS en BD-P",
+   "explicacion": "El rol rol_cajero (consulta de banca + registro de movimientos) y el usuario cajero1 se crean en el MAESTRO y llegan al ESCLAVO con sus privilegios. En el ESCLAVO, cajero1 puede consultar, pero no puede escribir: el servidor está en solo lectura, así la réplica nunca diverge del maestro.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "CREATE ROLE IF NOT EXISTS rol_cajero",
+     "salida": "Query OK, 0 row(s) affected",
+     "ok": true,
+     "ms": 0.3,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "GRANT SELECT ON banca.* TO rol_cajero",
+     "salida": "Query OK, 0 row(s) affected",
+     "ok": true,
+     "ms": 1.0,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "GRANT INSERT ON banca.movimientos TO rol_cajero",
+     "salida": "Query OK, 0 row(s) affected",
+     "ok": true,
+     "ms": 0.9,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "CREATE USER IF NOT EXISTS 'cajero1'@'127.0.0.1' IDENTIFIED BY '********';",
+     "salida": "Query OK, 0 rows affected",
+     "ok": true,
+     "ms": 0,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "GRANT rol_cajero TO 'cajero1'@'127.0.0.1'",
+     "salida": "Query OK, 0 row(s) affected",
+     "ok": true,
+     "ms": 0.6,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "SET DEFAULT ROLE rol_cajero FOR 'cajero1'@'127.0.0.1'",
+     "salida": "Query OK, 0 row(s) affected",
+     "ok": true,
+     "ms": 0.9,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT User AS usuario_o_rol, Host, is_role FROM mysql.user WHERE User IN ('rol_cajero', 'cajero1')",
+     "salida": "+---------------+-----------+---------+\n| usuario_o_rol | Host      | is_role |\n+---------------+-----------+---------+\n| rol_cajero    |           | Y       |\n| cajero1       | 127.0.0.1 | N       |\n+---------------+-----------+---------+\n2 rows in set",
+     "ok": true,
+     "ms": 1.1,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SHOW GRANTS FOR 'cajero1'@'127.0.0.1'",
+     "salida": "+---------------------------------------------------------------------------+\n| Grants for cajero1@127.0.0.1                                              |\n+---------------------------------------------------------------------------+\n| GRANT `rol_cajero` TO `cajero1`@`127.0.0.1`                               |\n| GRANT USAGE ON *.* TO `cajero1`@`127.0.0.1` IDENTIFIED BY PASSWORD '****' |\n| SET DEFAULT ROLE `rol_cajero` FOR `cajero1`@`127.0.0.1`                   |\n+---------------------------------------------------------------------------+\n3 rows in set",
+     "ok": true,
+     "ms": 0.4,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT CURRENT_USER() AS conectado_como, CURRENT_ROLE() AS rol_activo, COUNT(*) AS cuentas_visibles FROM cuentas",
+     "salida": "+-------------------+------------+------------------+\n| conectado_como    | rol_activo | cuentas_visibles |\n+-------------------+------------+------------------+\n| cajero1@127.0.0.1 | rol_cajero | 1000             |\n+-------------------+------------+------------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.8,
+     "prompt": "MariaDB [ESCLAVO :3311] (cajero1)"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "INSERT INTO movimientos (id_cuenta, tipo, monto, detalle) VALUES (1, 'DEPOSITO', 10, 'prueba en el esclavo')",
+     "salida": "ERROR: 1290 (HY000): The MariaDB server is running with the --read-only=ON option so it cannot execute this statement",
+     "ok": false,
+     "ms": 0.3,
+     "prompt": "MariaDB [ESCLAVO :3311] (cajero1)"
+    }
+   ],
+   "retardo_ms": null
+  },
+  {
+   "num": 11,
+   "criterio": "Continuidad del servicio (falla del MAESTRO)",
+   "explicacion": "Se apaga el MAESTRO. El ESCLAVO sigue respondiendo consultas (lectura sin interrupción) y su hilo de E/S queda reintentando. Al volver el maestro, el esclavo se reconecta solo con GTID y aplica lo pendiente.",
+   "pasos": [
+    {
+     "nodo": "MAESTRO",
+     "sql": "SHUTDOWN;   -- se apaga el MAESTRO a propósito",
+     "salida": "Servidor detenido",
+     "ok": true,
+     "ms": 0,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SHOW SLAVE STATUS\\G   -- con el maestro caído",
+     "salida": "Slave_IO_Running: Connecting\nSlave_SQL_Running: Yes\nLast_IO_Error: error reconnecting to master 'replicador@127.0.0.1:3310' - retry-time: 5  maximum-retries: 100000  message: Can't connect to server on '127.",
+     "ok": true,
+     "ms": 0,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT (SELECT COUNT(*) FROM clientes) AS clientes, (SELECT SUM(saldo) FROM cuentas) AS saldo_total_banco",
+     "salida": "+----------+-------------------+\n| clientes | saldo_total_banco |\n+----------+-------------------+\n| 1001     | 12553157.17       |\n+----------+-------------------+\n1 row in set",
+     "ok": true,
+     "ms": 1.7,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    },
+    {
+     "nodo": "MAESTRO",
+     "sql": "INSERT INTO movimientos (id_cuenta, tipo, monto, detalle) VALUES (7, 'DEPOSITO', 75, 'Depósito tras reiniciar el maestro')",
+     "salida": "Query OK, 1 row(s) affected",
+     "ok": true,
+     "ms": 3.2,
+     "prompt": "MariaDB [MAESTRO :3310]"
+    },
+    {
+     "nodo": "ESCLAVO",
+     "sql": "SELECT id_cuenta, tipo, monto, detalle FROM movimientos ORDER BY id_mov DESC LIMIT 1",
+     "salida": "+-----------+----------+-------+------------------------------------+\n| id_cuenta | tipo     | monto | detalle                            |\n+-----------+----------+-------+------------------------------------+\n| 7         | DEPOSITO | 75.00 | Depósito tras reiniciar el maestro |\n+-----------+----------+-------+------------------------------------+\n1 row in set",
+     "ok": true,
+     "ms": 0.7,
+     "prompt": "MariaDB [ESCLAVO :3311]"
+    }
+   ],
+   "retardo_ms": 55.9
+  },
+  {
+   "num": 12,
+   "criterio": "BACKUP desde el ESCLAVO",
+   "explicacion": "Un respaldo es una copia en un momento dado (no se actualiza). Se saca del ESCLAVO para no cargar al MAESTRO.",
+   "pasos": [
+    {
+     "nodo": "ESCLAVO",
+     "sql": "mariadb-dump -h 127.0.0.1 -P 3311 --single-transaction --routines --triggers banca > backup_banca.sql",
+     "salida": "código de salida 0 · 404 KB en 150 ms",
+     "ok": true,
+     "ms": 150,
+     "prompt": "PowerShell"
+    }
+   ],
+   "retardo_ms": null
+  }
+ ]
+}

@@ -13,6 +13,12 @@ from __future__ import annotations
 
 import math
 import os
+from pathlib import Path as _RutaEnv
+from dotenv import load_dotenv as _cargar_env
+
+# Las claves viven solo en API/.env (ignorado por git); nunca en el código
+_cargar_env(_RutaEnv(__file__).resolve().parents[2] / "API" / ".env")
+
 from pathlib import Path
 import socket
 import sys
@@ -28,7 +34,7 @@ MARIADB_CONFIG = {
     "host": "localhost",
     "port": 3307,
     "user": "root",
-    "password": "1597.MyHql",
+    "password": os.getenv("MARIADB_PASSWORD", ""),
     "database": "licoreriadatabase",
 }
 

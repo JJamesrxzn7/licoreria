@@ -351,7 +351,15 @@ async def replicacion_comparar(origen: str, limit: int = Query(default=10, ge=1,
                    "documento": _documento_del_cambio(f["valor_nuevo"], f["valor_anterior"])} for f in filas]
         return salida, round((time.perf_counter() - t) * 1000, 1)
 
-    (o, o_ms), (r, r_ms) = await asyncio.gather(asyncio.to_thread(leer_origen), asyncio.to_thread(leer_replica))
+    res_o, res_r = await asyncio.gather(asyncio.to_thread(leer_origen), asyncio.to_thread(leer_replica), return_exceptions=True)
+    if isinstance(res_o, Exception) and isinstance(res_r, Exception):
+        raise HTTPException(status_code=503, detail=f"Ni {origen} ni su réplica en {enlace['destino']} responden.")
+    if isinstance(res_o, Exception) or isinstance(res_r, Exception):
+        caida = origen if isinstance(res_o, Exception) else enlace["destino"]
+        # Un lado caído no tumba el visor: se muestra el lado que sí responde y se dice cuál falta
+        raise HTTPException(status_code=503, detail=f"{caida} no responde: el visor muestra este enlace cuando ambas sedes estén encendidas. "
+                                                    f"Usa «Leer simulando caída» para ver los datos desde la réplica.")
+    (o, o_ms), (r, r_ms) = res_o, res_r
     marca = max((int(x["id_origen"]) for x in r), default=0)
     for fila in o:
         fila["estado_replica"] = "copiada" if int(fila["id_op"]) <= marca else "pendiente"

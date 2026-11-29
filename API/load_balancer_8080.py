@@ -98,7 +98,9 @@ async def round_robin_proxy(request: Request, path: str = ""):
         replica_name, base_url = next(replica_cycle)
         t_inicio = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            # La medición de paralelismo es un benchmark largo a propósito (y espera a los nodos caídos): necesita más tiempo
+            limite = 90.0 if target_path.startswith("/api/paralelismo") else 15.0
+            async with httpx.AsyncClient(timeout=limite) as client:
                 resp = await client.request(
                     method=request.method,
                     url=f"{base_url}{target_path}",

@@ -12,12 +12,18 @@ import base64
 from datetime import datetime
 import hashlib
 import os
+from pathlib import Path as _RutaEnv
+from dotenv import load_dotenv as _cargar_env
+
+# Las claves viven solo en API/.env (ignorado por git); nunca en el código
+_cargar_env(_RutaEnv(__file__).resolve().parent / ".env")
+
 import secrets
 import mysql.connector
 import psycopg
 
-MARIADB_PASS = os.getenv("MARIADB_PASSWORD", "1597.MyHql")
-PG_PASS = os.getenv("PGPASSWORD", "147852369.MyPost")
+MARIADB_PASS = os.getenv("MARIADB_PASSWORD", "")
+PG_PASS = os.getenv("PGPASSWORD", "")
 PASSWORD_HASH_ITERATIONS = 310_000
 
 

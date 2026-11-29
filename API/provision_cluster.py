@@ -12,14 +12,21 @@ Licorería La Cava (Arquitectura de Pizarra):
   6. Nodo 6 (PostgreSQL 18 :5432 -> cloud_cuenca_loja / Supabase Cloud DBaaS Mirror)
 """
 
+import os
+from pathlib import Path as _RutaEnv
+from dotenv import load_dotenv as _cargar_env
+
+# Las claves viven solo en API/.env (ignorado por git); nunca en el código
+_cargar_env(_RutaEnv(__file__).resolve().parent / ".env")
+
 import json
 import sqlite3
 from pathlib import Path
 import mysql.connector
 import psycopg
 
-MARIADB_PASS = "1597.MyHql"
-PG_DSN_BASE = "host=127.0.0.1 port=5432 user=postgres password=147852369.MyPost"
+MARIADB_PASS = os.getenv("MARIADB_PASSWORD", "")
+PG_DSN_BASE = f"host=127.0.0.1 port=5432 user=postgres password={os.getenv('PGPASSWORD', '')}"
 
 
 def provision_quito_sql_and_nosql():

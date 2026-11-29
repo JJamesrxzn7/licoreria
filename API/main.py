@@ -5422,6 +5422,28 @@ async def audit_api_activity(request: Request, call_next):
         request.client.host if request.client else None
     )
     try:
+        # MariaDB: una sesión vencida o inválida NO se procesa como anónima (los triggers dejarían el usuario en NULL
+        # y el procedimiento lo atribuiría al usuario por defecto). Se responde 401 para que el cliente vuelva a entrar.
+        # Aplica si trae un token que no es válido, o si intenta escribir sin sesión. El monitoreo y /api/auth quedan fuera.
+        if (
+            database_backend() == "mariadb"
+            and path.startswith("/api/")
+            and not es_monitoreo
+            and not path.startswith("/api/auth/")
+            and request.method != "OPTIONS"
+            and audit_user_id.get() is None
+            and (
+                request.headers.get("authorization", "").lower().startswith("bearer ")
+                or request.method in ("POST", "PUT", "PATCH", "DELETE")
+            )
+        ):
+            headers = {}
+            origin = request.headers.get("origin")
+            if origin and origin in get_cors_origins():
+                headers["Access-Control-Allow-Origin"] = origin
+                headers["Vary"] = "Origin"
+            return JSONResponse(status_code=401, content={"detail": "La sesión no es válida o expiró. Vuelve a iniciar sesión."},
+                                headers=headers)
         response = await call_next(request)
         if should_log and not (login_request and response.status_code < 400):
             route = request.scope.get("route")

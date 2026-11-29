@@ -26,7 +26,7 @@ services:
     container_name: lacava-quito-sql-nosql-3307
     restart: unless-stopped
     environment:
-      MARIADB_ROOT_PASSWORD: ${MARIADB_PASSWORD:-1597.MyHql}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_PASSWORD:?define MARIADB_PASSWORD en .env}
       MARIADB_DATABASE: licoreriadatabase
     ports:
       - "3307:3306"
@@ -46,7 +46,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${PGPASSWORD:-147852369.MyPost}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?define PGPASSWORD en .env}
       POSTGRES_DB: quito_otras_dwh
     ports:
       - "5432:5432"
@@ -63,7 +63,7 @@ services:
     container_name: lacava-guayaquil-sql1-3308
     restart: unless-stopped
     environment:
-      MARIADB_ROOT_PASSWORD: ${MARIADB_PASSWORD:-1597.MyHql}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_PASSWORD:?define MARIADB_PASSWORD en .env}
       MARIADB_DATABASE: licoreria_guayaquil
     ports:
       - "3308:3306"
@@ -79,7 +79,7 @@ services:
     container_name: lacava-guayaquil-bodega2-3309
     restart: unless-stopped
     environment:
-      MARIADB_ROOT_PASSWORD: ${MARIADB_PASSWORD:-1597.MyHql}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_PASSWORD:?define MARIADB_PASSWORD en .env}
       MARIADB_DATABASE: licoreria_guayaquil_bodega
     ports:
       - "3309:3306"
@@ -100,9 +100,9 @@ services:
       MARIADB_HOST: quito-mariadb-3307
       MARIADB_PORT: 3306
       MARIADB_USER: root
-      MARIADB_PASSWORD: ${MARIADB_PASSWORD:-1597.MyHql}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?define MARIADB_PASSWORD en .env}
       MARIADB_DATABASE: licoreriadatabase
-      PGPASSWORD: ${PGPASSWORD:-147852369.MyPost}
+      PGPASSWORD: ${PGPASSWORD:?define PGPASSWORD en .env}
       SUPABASE_SCHEMA_HOST: aws-0-us-east-1.pooler.supabase.com
       SUPABASE_SCHEMA_PORT: 5432
     ports:
