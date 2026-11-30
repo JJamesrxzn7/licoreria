@@ -12,7 +12,7 @@ SET @auditoria_usuario = 'USR-DBA0001', @auditoria_ip = 'HeidiSQL-demo';
 SELECT id_Cliente, cli_Nombre, cli_Telefono FROM clientes WHERE id_Cliente = 'CLI-000001';
 
 -- El cambio (cambia el número si lo repites, para ver otro valor)
-UPDATE clientes SET cli_Telefono = '022-555-0101' WHERE id_Cliente = 'CLI-000001';
+UPDATE clientes SET cli_Telefono = '0225550101' WHERE id_Cliente = 'CLI-000001';
 
 -- Después, y cómo quedó en el log de Quito (anota el log_Seq)
 SELECT id_Cliente, cli_Nombre, cli_Telefono FROM clientes WHERE id_Cliente = 'CLI-000001';
