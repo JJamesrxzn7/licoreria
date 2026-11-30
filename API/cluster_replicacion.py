@@ -10,6 +10,8 @@ Tipo: replicación LÓGICA, ASÍNCRONA e INCREMENTAL a nivel de aplicación (sim
   - Marca de agua = MAX(id_origen) ya copiado en la tabla réplica del destino: si una corrida falla,
     la siguiente continúa desde ahí; PRIMARY KEY(id_origen) + INSERT IGNORE / ON CONFLICT DO NOTHING
     la hacen idempotente aunque las 3 réplicas de la API la ejecuten a la vez.
+  - Huecos: log_seq se asigna al insertar, pero la fila se ve al confirmar; una transacción que confirma tarde puede
+    quedar por debajo de la marca. Cada corrida compara los conteos hasta la marca y, si difieren, copia lo que falte.
   - Si el nodo primario cae, GET /api/replicacion/leer/{sede} sirve sus datos desde la réplica (failover de lectura).
 """
 
@@ -98,6 +100,21 @@ def _query(sede: str, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
         conn.close()
 
 
+def _queries(sede: str, consultas: list[tuple[str, tuple]]) -> list[list[dict[str, Any]]]:
+    """Varias consultas por UNA sola conexión (abrir cada conexión a Quito por la WAN cuesta más que la consulta)."""
+    conn, _kind = _conectar(sede)
+    try:
+        salida = []
+        for sql, params in consultas:
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            salida.append(_rows_as_dicts(cur) if cur.description else [])
+            cur.close()
+        return salida
+    finally:
+        conn.close()
+
+
 def _naive(dt: Any) -> Any:
     return dt.replace(tzinfo=None) if isinstance(dt, datetime) and dt.tzinfo else dt
 
@@ -164,22 +181,39 @@ def _auditar_corrida(enlace: dict, cur, kind: str, desde: int, hasta: int, copia
                     (id_log, tabla, datos))
 
 
+def _huecos(enlace: dict, marca: int) -> list[int]:
+    """log_seq del origen <= marca que no están en la réplica (fila a fila: se llama solo si los conteos difieren)."""
+    # Primero el origen y después la réplica: así una copia simultánea de otra réplica de la API no aparece como hueco
+    en_origen = _query(enlace["origen"], f"SELECT log_seq FROM log_auditoria WHERE log_seq <= %s AND {FILTRO_LOG}", (marca,))
+    en_replica = _query(enlace["destino"], f"SELECT log_seq_origen FROM {enlace['tabla']} WHERE log_seq_origen <= %s", (marca,))
+    return sorted({int(f["log_seq"]) for f in en_origen} - {int(f["log_seq_origen"]) for f in en_replica})
+
+
 def sincronizar_enlace(enlace: dict) -> dict[str, Any]:
     """Copia al destino los cambios del log del origen con log_seq mayor a la marca de agua del destino."""
     t0 = time.perf_counter()
     res = {"enlace": enlace["id"], "origen": enlace["origen"], "destino": enlace["destino"], "tablaReplica": enlace["tabla"]}
     try:
         _asegurar_tabla_replica(enlace)
-        marca = int(_query(enlace["destino"], f"SELECT COALESCE(MAX(log_seq_origen), 0) AS m FROM {enlace['tabla']}")[0]["m"] or 0)
+        d = _query(enlace["destino"], f"SELECT COALESCE(MAX(log_seq_origen), 0) AS m, COUNT(*) AS n FROM {enlace['tabla']}")[0]
+        marca, n_replica = int(d["m"] or 0), int(d["n"])
     except Exception as exc:
         return {**res, "ok": False, "copiadas": 0, "error": f"Destino {enlace['destino']} no disponible: {str(exc)[:160]}",
                 "ms": round((time.perf_counter() - t0) * 1000, 1)}
 
     try:
-        filas = [tuple(f.values()) for f in _query(
-            enlace["origen"],
-            f"SELECT log_seq, id_log, id_usuario, log_fechahora, log_tablaafectada, log_accion, log_valoranterior, log_valornuevo "
-            f"FROM log_auditoria WHERE log_seq > %s AND {FILTRO_LOG} ORDER BY log_seq LIMIT {LOTE_MAX}", (marca,))]
+        columnas = ("SELECT log_seq, id_log, id_usuario, log_fechahora, log_tablaafectada, log_accion, log_valoranterior, "
+                    "log_valornuevo FROM log_auditoria ")
+        conteo, nuevas = _queries(enlace["origen"], [
+            (f"SELECT COUNT(*) AS n FROM log_auditoria WHERE log_seq <= %s AND {FILTRO_LOG}", (marca,)),
+            (f"{columnas} WHERE log_seq > %s AND {FILTRO_LOG} ORDER BY log_seq LIMIT {LOTE_MAX}", (marca,))])
+        huecos = _huecos(enlace, marca)[:LOTE_MAX] if int(conteo[0]["n"]) != n_replica else []
+        filas = []
+        if huecos:
+            marcadores = ", ".join(["%s"] * len(huecos))
+            filas = [tuple(f.values()) for f in _query(
+                enlace["origen"], f"{columnas} WHERE log_seq IN ({marcadores}) ORDER BY log_seq", tuple(huecos))]
+        filas += [tuple(f.values()) for f in nuevas]
     except Exception as exc:
         return {**res, "ok": False, "copiadas": 0, "marcaDeAgua": marca,
                 "error": f"Origen {enlace['origen']} no disponible: {str(exc)[:160]}",
@@ -201,8 +235,8 @@ def sincronizar_enlace(enlace: dict) -> dict[str, Any]:
             cur_d.close()
         finally:
             conn_d.close()
-    return {**res, "ok": True, "copiadas": copiadas, "marcaDeAgua": marca,
-            "nuevaMarca": int(filas[-1][0]) if filas else marca, "ms": round((time.perf_counter() - t0) * 1000, 1)}
+    return {**res, "ok": True, "copiadas": copiadas, "huecosRecuperados": len(huecos), "marcaDeAgua": marca,
+            "nuevaMarca": max(marca, int(filas[-1][0])) if filas else marca, "ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
 def estado_enlace(enlace: dict) -> dict[str, Any]:
@@ -228,8 +262,14 @@ def estado_enlace(enlace: dict) -> dict[str, Any]:
         edad = ("EXTRACT(EPOCH FROM (now() - MIN(log_fechahora)))::int" if _es_pg(enlace["origen"])
                 else "TIMESTAMPDIFF(SECOND, MIN(log_fechahora), NOW())")
         try:
-            p = _query(enlace["origen"], f"SELECT COUNT(*) AS n, {edad} AS rpo FROM log_auditoria "
-                                         f"WHERE log_seq > %s AND {FILTRO_LOG}", (int(d["marca"] or 0),))[0]
+            marca = int(d["marca"] or 0)
+            sql = f"SELECT COUNT(*) AS n, {edad} AS rpo FROM log_auditoria WHERE (log_seq > %s{{}}) AND {FILTRO_LOG}"
+            en_origen, p = (f[0] for f in _queries(enlace["origen"], [
+                (f"SELECT COUNT(*) AS n FROM log_auditoria WHERE log_seq <= %s AND {FILTRO_LOG}", (marca,)),
+                (sql.format(""), (marca,))]))
+            huecos = _huecos(enlace, marca) if int(en_origen["n"]) != int(d["n"]) else []
+            if huecos:
+                p = _query(enlace["origen"], sql.format(f" OR log_seq IN ({', '.join(str(h) for h in huecos)})"), (marca,))[0]
             pendientes, rpo = int(p["n"] or 0), (int(p["rpo"]) if p["rpo"] is not None else 0)
         except Exception:
             pass
