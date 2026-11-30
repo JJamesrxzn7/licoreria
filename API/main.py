@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -12,6 +13,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from urllib.parse import urlsplit
+from typing import Literal
 from uuid import uuid4
 
 import mysql.connector  # type: ignore
@@ -221,13 +223,13 @@ def connect_database():
     cur = None
     try:
         cur = conn.cursor()
-        cur.execute(
-            "SET @auditoria_usuario = %s, @auditoria_ip = %s",
-            (audit_user_id.get(), audit_client_ip.get()),
-        )
         # Si la red se corta a mitad de una petición (VPN, suspensión), el servidor no se entera y la sesión queda
         # "zombi" reteniendo bloqueos hasta wait_timeout (8 h por defecto). Con 5 min se cierra sola y hace ROLLBACK.
-        cur.execute("SET SESSION wait_timeout = 300, SESSION innodb_lock_wait_timeout = 20")
+        # Todo en UNA sentencia: contra Quito (WAN) cada ida y vuelta se nota.
+        cur.execute(
+            "SET @auditoria_usuario = %s, @auditoria_ip = %s, SESSION wait_timeout = 300, SESSION innodb_lock_wait_timeout = 20",
+            (audit_user_id.get(), audit_client_ip.get()),
+        )
     except mysql.connector.Error:
         conn.close()
         raise
@@ -3713,6 +3715,82 @@ def actualizar_empleado(employee_id: str, emp: EmployeeInput):
         if conn and conn.is_connected(): conn.close()
 
 
+class EmployeeStatusInput(BaseModel):
+    estado: Literal["ACT", "INA"]
+
+
+@app.patch("/api/empleados/{employee_id}/estado")
+def cambiar_estado_empleado(
+    employee_id: str,
+    payload: EmployeeStatusInput,
+    credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
+):
+    """
+    Despido (INA) o reincorporación (ACT). Es una baja LÓGICA: la fila no se borra porque facturas, nómina y auditoría
+    la referencian. El despido también desactiva la cuenta de acceso del empleado, en la misma transacción.
+    Permiso: administrador o jefe de Talento Humano (equivale a ANULAR en la matriz de roles).
+    """
+    conn, cur = None, None
+    try:
+        actor = get_session_user_id(credentials)
+        conn = connect_database()
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            """
+            SELECT u.id_Empleado FROM USUARIOS u
+            JOIN USUARIOSxROLES ur ON ur.id_Usuario = u.id_Usuario AND ur.ESTADO_UxR = 'ACT'
+            JOIN ROLES r ON r.id_Rol = ur.id_Rol AND r.ESTADO_ROL = 'ACT'
+            WHERE u.id_Usuario = %s AND u.ESTADO_USR = 'ACT'
+              AND LOWER(TRIM(r.rol_Nombre)) IN ('admin', 'administrador', 'superadministrador', 'jefe_talento_humano')
+            LIMIT 1
+            """,
+            (actor,),
+        )
+        jefe = cur.fetchone()
+        if not jefe:
+            raise HTTPException(status_code=403, detail="Solo el administrador o el jefe de Talento Humano puede despedir o reincorporar.")
+        cur.execute("SELECT emp_Nombre1, emp_Apellido1, ESTADO_EMP FROM EMPLEADOS WHERE id_Empleado = %s FOR UPDATE", (employee_id,))
+        emp = cur.fetchone()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Empleado no encontrado.")
+        nombre = f"{(emp['emp_Nombre1'] or '').strip()} {(emp['emp_Apellido1'] or '').strip()}".strip()
+        if (emp["ESTADO_EMP"] or "ACT") == payload.estado:
+            raise HTTPException(status_code=409, detail=f"{nombre} ya está {'activo' if payload.estado == 'ACT' else 'despedido'}.")
+        cuentas = 0
+        if payload.estado == "INA":
+            if (jefe["id_Empleado"] or "").strip() == employee_id.strip():
+                raise HTTPException(status_code=400, detail="No puedes despedirte a ti mismo.")
+            cur.execute(
+                """
+                SELECT 1 FROM USUARIOS u
+                JOIN USUARIOSxROLES ur ON ur.id_Usuario = u.id_Usuario AND ur.ESTADO_UxR = 'ACT'
+                JOIN ROLES r ON r.id_Rol = ur.id_Rol
+                WHERE u.id_Empleado = %s AND LOWER(TRIM(r.rol_Nombre)) IN ('admin', 'administrador', 'superadministrador')
+                LIMIT 1
+                """,
+                (employee_id,),
+            )
+            if cur.fetchone():
+                raise HTTPException(status_code=400, detail="No se puede despedir a un administrador del sistema.")
+        cur.execute("UPDATE EMPLEADOS SET ESTADO_EMP = %s WHERE id_Empleado = %s", (payload.estado, employee_id))
+        if payload.estado == "INA":
+            cur.execute("UPDATE USUARIOS SET ESTADO_USR = 'INA' WHERE id_Empleado = %s AND ESTADO_USR = 'ACT'", (employee_id,))
+            cuentas = cur.rowcount
+        conn.commit()
+        if payload.estado == "INA":
+            return {"id": employee_id, "mensaje": f"{nombre} fue despedido." + (" Su cuenta de acceso quedó desactivada." if cuentas else "")}
+        return {"id": employee_id, "mensaje": f"{nombre} fue reincorporado. Si tenía cuenta de acceso, actívala en Usuarios."}
+    except HTTPException:
+        if conn: conn.rollback()
+        raise
+    except mysql.connector.Error as error:
+        if conn: conn.rollback()
+        raise_database_error(error)
+    finally:
+        if cur: cur.close()
+        if conn: conn.close()
+
+
 @app.get("/api/empleados/{employee_id}/cargos")
 def listar_historial_cargos(employee_id: str):
     if database_backend() == "postgresql":
@@ -5404,6 +5482,33 @@ MONITOREO_SIN_AUDITORIA = (
 )
 
 
+TAREAS_AUDITORIA: set[asyncio.Task] = set()
+
+
+def _registrar_consulta(log_id: str, actor: str | None, table: str, action: str, details: str) -> None:
+    conn, cur = None, None
+    try:
+        conn = connect_database()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO LOG_AUDITORIA
+                (id_Log, id_Usuario, log_FechaHora, log_TablaAfectada,
+                 log_Accion, log_IP, log_ValorAnterior, log_ValorNuevo)
+            VALUES (%s, %s, NOW(), %s, %s, %s, NULL, %s)
+            """,
+            (log_id, actor, table, action, audit_client_ip.get(), details),
+        )
+        conn.commit()
+    except Exception:
+        logger.exception("No se pudo auditar %s %s", action, table)
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
 @app.middleware("http")
 async def audit_api_activity(request: Request, call_next):
     path = request.url.path
@@ -5469,43 +5574,29 @@ async def audit_api_activity(request: Request, call_next):
                         content={"detail": http_error.detail},
                     )
                 return response
-            conn, cur = None, None
-            try:
-                conn = connect_database()
-                cur = conn.cursor()
-                cur.execute(
-                    """
-                    INSERT INTO LOG_AUDITORIA
-                        (id_Log, id_Usuario, log_FechaHora, log_TablaAfectada,
-                         log_Accion, log_IP, log_ValorAnterior, log_ValorNuevo)
-                    VALUES (%s, %s, NOW(), %s, %s, %s, NULL, %s)
-                    """,
-                    (
-                        log_id,
-                        actor,
-                        table,
-                        action,
-                        audit_client_ip.get(),
-                        details,
-                    ),
-                )
-                conn.commit()
-            except mysql.connector.Error as error:
-                if conn and conn.is_connected():
-                    conn.rollback()
-                raise_database_error(error)
-            finally:
-                if cur:
-                    cur.close()
-                if conn and conn.is_connected():
-                    conn.close()
+            # En un hilo aparte: aquí la conexión a Quito bloqueaba el bucle de la réplica y frenaba TODAS las peticiones.
+            # El contexto (sede y usuario) se copia al crear la tarea.
+            tarea = asyncio.create_task(run_in_threadpool(_registrar_consulta, log_id, actor, table, action, details))
+            TAREAS_AUDITORIA.add(tarea)
+            tarea.add_done_callback(TAREAS_AUDITORIA.discard)
         return response
     finally:
         audit_user_id.reset(actor_token)
         audit_client_ip.reset(client_ip_token)
 
 
-def require_user_manager(user_id: str = Depends(get_authenticated_user)) -> str:
+def get_session_user_id(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str:
+    """Usuario del token. En MariaDB, que la cuenta siga activa lo comprueba la MISMA consulta de permisos (una conexión menos)."""
+    if database_backend() == "postgresql":
+        return get_authenticated_user(credentials)
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Debes iniciar sesión para continuar.")
+    return parse_auth_token(credentials.credentials)[0]
+
+
+def require_user_manager(user_id: str = Depends(get_session_user_id)) -> str:
     if database_backend() == "postgresql":
         try:
             roles = postgres_auth.active_roles(user_id)
@@ -5525,6 +5616,7 @@ def require_user_manager(user_id: str = Depends(get_authenticated_user)) -> str:
             SELECT 1
             FROM USUARIOSxROLES ur
             JOIN ROLES r ON r.id_Rol = ur.id_Rol
+            JOIN USUARIOS u ON u.id_Usuario = ur.id_Usuario AND u.ESTADO_USR = 'ACT'
             WHERE ur.id_Usuario = %s
               AND ur.ESTADO_UxR = 'ACT'
               AND r.ESTADO_ROL = 'ACT'
@@ -6255,13 +6347,13 @@ def listar_usuarios(_: str = Depends(require_user_manager)):
     try:
         conn = connect_database()
         cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT u.id_Usuario, u.id_Empleado, u.usr_Username AS username, u.ESTADO_USR, e.emp_Nombre1, e.emp_Apellido1, d.dep_Nombre FROM USUARIOS u LEFT JOIN EMPLEADOS e ON u.id_Empleado = e.id_Empleado LEFT JOIN DEPARTAMENTOS d ON e.id_Departamento = d.id_Departamento ORDER BY u.usr_Username ASC")
+        # Roles en la misma consulta: una por usuario (24 idas y vueltas a Quito) superaba el límite del balanceador
+        cur.execute("SELECT u.id_Usuario, u.id_Empleado, u.usr_Username AS username, u.ESTADO_USR, e.emp_Nombre1, e.emp_Apellido1, d.dep_Nombre, (SELECT GROUP_CONCAT(TRIM(r.rol_Nombre) ORDER BY r.rol_Nombre SEPARATOR '|') FROM USUARIOSxROLES ur JOIN ROLES r ON ur.id_Rol = r.id_Rol WHERE ur.id_Usuario = u.id_Usuario AND ur.ESTADO_UxR = 'ACT' AND r.ESTADO_ROL = 'ACT') AS roles FROM USUARIOS u LEFT JOIN EMPLEADOS e ON u.id_Empleado = e.id_Empleado LEFT JOIN DEPARTAMENTOS d ON e.id_Departamento = d.id_Departamento ORDER BY u.usr_Username ASC")
         usuarios = cur.fetchall()
         resultado = []
         for u in usuarios:
-            cur.execute("SELECT r.rol_Nombre FROM USUARIOSxROLES ur JOIN ROLES r ON ur.id_Rol = r.id_Rol WHERE ur.id_Usuario = %s AND ur.ESTADO_UxR = 'ACT' AND r.ESTADO_ROL = 'ACT' ORDER BY r.rol_Nombre ASC", (u["id_Usuario"],))
-            roles = [r["rol_Nombre"] for r in cur.fetchall()]
-            resultado.append({"id_Usuario": u["id_Usuario"].strip(), "id_Empleado": u["id_Empleado"].strip(), "username": u["username"].strip(), "ESTADO_USR": u["ESTADO_USR"].strip(), "emp_Nombre1": u["emp_Nombre1"], "emp_Apellido1": u["emp_Apellido1"], "dep_Nombre": u["dep_Nombre"], "roles": roles})
+            roles = u["roles"].split("|") if u["roles"] else []
+            resultado.append({"id_Usuario": u["id_Usuario"].strip(), "id_Empleado": (u["id_Empleado"] or "").strip(), "username": u["username"].strip(), "ESTADO_USR": u["ESTADO_USR"].strip(), "emp_Nombre1": u["emp_Nombre1"], "emp_Apellido1": u["emp_Apellido1"], "dep_Nombre": u["dep_Nombre"], "roles": roles})
         return resultado
     except mysql.connector.Error as error:
         raise_database_error(error)

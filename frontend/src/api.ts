@@ -424,6 +424,11 @@ export const hrApi = {
     method: 'PUT',
     body: JSON.stringify(emp),
   }),
+  setEmployeeStatus: (id: string, estado: 'ACT' | 'INA') =>
+    request<{ id: string; mensaje: string }>(`/api/empleados/${encodeURIComponent(id)}/estado`, {
+      method: 'PATCH',
+      body: JSON.stringify({ estado }),
+    }),
   listCargosHistory: (employeeId: string) =>
     request<CargoHistoryEntry[]>(`/api/empleados/${encodeURIComponent(employeeId)}/cargos`),
   assignCargo: (employeeId: string, data: { idCargo: string; fechaInicio: string; fechaFin?: string | null }) =>

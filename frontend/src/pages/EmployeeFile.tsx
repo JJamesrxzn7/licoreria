@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Plus, Trash2, Phone, Mail, MapPin,
-  Award, Heart, AlertCircle, CheckCircle, Search, Edit3
+  Award, Heart, AlertCircle, CheckCircle, Search, Edit3, UserX, UserCheck
 } from 'lucide-react';
 import { useGlobalStore } from '../context';
 import { Employee, Dependent, CargoHistoryEntry } from '../types';
@@ -608,6 +608,26 @@ export const EmployeeFile: React.FC = () => {
     }
   };
 
+  // Despedir (baja lógica) o reincorporar al empleado seleccionado
+  const [changingStatus, setChangingStatus] = useState(false);
+  const handleToggleStatus = async () => {
+    if (!selectedEmployee || changingStatus) return;
+    const despedir = selectedEmployee.status === 'ACTIVE';
+    if (!window.confirm(despedir
+      ? `¿Despedir a ${selectedEmployee.name}?\n\nQuedará INACTIVO y su cuenta de acceso se desactivará. Su historial (ventas, nómina, auditoría) se conserva.`
+      : `¿Reincorporar a ${selectedEmployee.name}?`)) return;
+    setChangingStatus(true);
+    try {
+      const res = await hrApi.setEmployeeStatus(selectedEmployee.id, despedir ? 'INA' : 'ACT');
+      await loadInitialData();
+      setNotice({ type: 'success', message: res.mensaje });
+    } catch (err: any) {
+      setNotice({ type: 'error', message: err?.message || 'No se pudo cambiar el estado del empleado.' });
+    } finally {
+      setChangingStatus(false);
+    }
+  };
+
   const filteredEmployees = employees.filter(emp =>
     emp.name.toLowerCase().includes(searchFilter.toLowerCase()) ||
     emp.ci.includes(searchFilter) ||
@@ -743,6 +763,18 @@ export const EmployeeFile: React.FC = () => {
               <div style={{ textAlign: 'right' }}>
                 <span style={{ fontSize: '0.8rem', color: '#6b7280' }}>Sueldo Nominal</span>
                 <div style={{ fontSize: '1.3rem', fontWeight: 700, color: '#059669' }}>{money(selectedEmployee.salary)}</div>
+                {employeeCapabilities?.employeeUpdates && canPerform(user, 'TALENTO_HUMANO', 'ANULAR') && selectedEmployee.id !== user?.employeeId && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={changingStatus}
+                    onClick={() => void handleToggleStatus()}
+                    style={{ marginTop: '8px', color: '#ffffff', backgroundColor: selectedEmployee.status === 'ACTIVE' ? '#b91c1c' : '#047857' }}
+                  >
+                    {selectedEmployee.status === 'ACTIVE' ? <UserX size={16} /> : <UserCheck size={16} />}
+                    {changingStatus ? 'Guardando…' : selectedEmployee.status === 'ACTIVE' ? 'Despedir' : 'Reincorporar'}
+                  </button>
+                )}
               </div>
             </div>
 

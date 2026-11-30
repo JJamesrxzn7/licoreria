@@ -99,7 +99,8 @@ async def round_robin_proxy(request: Request, path: str = ""):
         t_inicio = time.perf_counter()
         try:
             # La medición de paralelismo es un benchmark largo a propósito (y espera a los nodos caídos): necesita más tiempo
-            limite = 90.0 if target_path.startswith("/api/paralelismo") else 15.0
+            # y Quito por el relay de Tailscale puede tardar varios segundos por conexión
+            limite = 90.0 if target_path.startswith("/api/paralelismo") else 45.0
             async with httpx.AsyncClient(timeout=limite) as client:
                 resp = await client.request(
                     method=request.method,
@@ -111,6 +112,16 @@ async def round_robin_proxy(request: Request, path: str = ""):
             caidas.append(replica_name)
             control_arquitecto.registrar_failover(replica_name)
             continue
+        except httpx.RequestError as exc:
+            # La réplica aceptó la petición pero no respondió: no se reintenta en otra (podría duplicar una escritura).
+            # Sin esta respuesta salía un 500 sin cabeceras CORS y el navegador lo mostraba como «blocked by CORS policy».
+            control_arquitecto.registrar_peticion(replica_name, 504, (time.perf_counter() - t_inicio) * 1000)
+            return JSONResponse(
+                status_code=504,
+                content={"error": "SEDE_SIN_RESPUESTA",
+                         "detail": "La sede tardó demasiado en responder. Antes de repetir un cambio, verifica si se guardó."},
+                headers={**_cors_headers(request), "X-API-Replica": replica_name, "X-Error": type(exc).__name__},
+            )
         control_arquitecto.registrar_peticion(replica_name, resp.status_code, (time.perf_counter() - t_inicio) * 1000)
 
         out_headers = {

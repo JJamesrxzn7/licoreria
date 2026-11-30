@@ -910,7 +910,7 @@ def handle_agent_routed_operation(
         cur.execute(
             "INSERT INTO operaciones_agentes_ia (sede_header, agente_nombre, usuario_rbac, rol_rbac, modulo, operacion, monto_usd, "
             "replica_api, tabla_ref, documento_ref) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (sede_key, payload.agente, user_clean, rol_rbac, modulo_final, payload.operacion[:255], payload.montoUsd or 0,
+            (sede_key, payload.agente, user_clean, rol_rbac, modulo_final, payload.operacion[:120], payload.montoUsd or 0,
              REPLICA_ID, tabla_ref, documento_ref),
         )
         op_id = cur.lastrowid
@@ -1486,7 +1486,7 @@ class _Participante2PC:
         tabla = "operaciones_agentes_cloud" if self.pg else "operaciones_agentes_ia"
         self.cur.execute(f"INSERT INTO {tabla} (sede_header, agente_nombre, usuario_rbac, rol_rbac, modulo, operacion, monto_usd, "
                          f"tabla_ref, documento_ref) VALUES (%s, 'Coordinador-2PC', %s, 'rol_jefe', 'INVENTARIOS', %s, 0, 'PRODUCTOS', %s)",
-                         (self.sede, self.usuario, texto[:255], self.xid))
+                         (self.sede, self.usuario, texto[:120], self.xid))
 
     def preparar(self) -> None:
         if self.pg:
