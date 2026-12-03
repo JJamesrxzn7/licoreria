@@ -172,15 +172,17 @@ def main() -> None:
                 "VALUES (9008, '0102030405', 'Mateo', 'Traslado Prueba', 'Vendedor', 650, 'Ambato')")
     cpg.execute("DELETE FROM empleados WHERE id_empleado = 9008")
     cmb.execute(f"XA END '{xid}'")
-    cmb.execute(f"XA PREPARE '{xid}'")  # fase 1: Ambato vota SÍ y guarda su voto
-    cmb.execute(f"XA COMMIT '{xid}'")   # fase 2
-    pg.commit()
+    cmb.execute(f"XA PREPARE '{xid}'")            # fase 1: Ambato vota SÍ y guarda su voto en disco
+    cpg.execute(f"PREPARE TRANSACTION '{xid}'")   # fase 1: Cuenca vota SÍ (2PC nativo de PostgreSQL)
+    cmb.execute(f"XA COMMIT '{xid}'")             # fase 2: los dos votaron SÍ -> COMMIT global
+    pg.autocommit = True
+    cpg.execute(f"COMMIT PREPARED '{xid}'")
     pg.close()
     mb.close()
     pasos = [nota("Traslado del empleado 9008: Cuenca (A) -> Ambato (B)",
                   "FASE 1  Ambato (MariaDB): XA START · INSERT en empleados (ciudad='Ambato') · XA END · XA PREPARE  -> vota SÍ\n"
-                  "        Cuenca (PostgreSQL): BEGIN · DELETE en empleados (ciudad='Cuenca')                -> vota SÍ\n"
-                  "FASE 2  XA COMMIT en Ambato · COMMIT en Cuenca"),
+                  "        Cuenca (PostgreSQL): BEGIN · DELETE en empleados (ciudad='Cuenca') · PREPARE TRANSACTION -> vota SÍ\n"
+                  "FASE 2  XA COMMIT en Ambato · COMMIT PREPARED en Cuenca"),
              ejecutar(A, "SELECT COUNT(*) AS empleado_9008_en_cuenca FROM empleados WHERE id_empleado = 9008"),
              ejecutar(B, "SELECT id_empleado, nombres, apellidos, ciudad FROM empleados WHERE id_empleado = 9008")]
     # caso de falla: mover el 9008 de vuelta, pero el INSERT en Cuenca falla (el CHECK no admite ciudad Ambato) -> ROLLBACK global
@@ -209,7 +211,7 @@ def main() -> None:
               ejecutar(A, "SELECT COUNT(*) AS empleado_9008_en_cuenca FROM empleados WHERE id_empleado = 9008")]
     prueba(6, "TRANSACTION distribuida",
            "Mover un empleado de ciudad cambia su fragmento: hay que borrarlo en un nodo e insertarlo en otro como UNA sola transacción. "
-           "Se usa commit en dos fases (XA en MariaDB). Si un nodo falla, se deshace en ambos y el empleado no se pierde ni se duplica.", pasos)
+           "Se usa commit en dos fases nativo en los dos motores (XA en MariaDB, PREPARE TRANSACTION en PostgreSQL). Si un nodo falla, se deshace en ambos y el empleado no se pierde ni se duplica.", pasos)
 
     # ---- 7 VIEW de 2 tablas en cada nodo
     pasos = [ejecutar(n, "SELECT id_empleado, nombres, apellidos, ciudad, dato_seguridad FROM v_empleados_seguridad ORDER BY id_empleado LIMIT 3")

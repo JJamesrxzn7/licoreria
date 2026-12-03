@@ -45,6 +45,7 @@ import postgres_ventas
 import arquitectura_cluster
 import sede_contexto
 import cluster_replicacion
+import espejo_replicacion
 
 # Cargar variables de entorno desde .env (con fallback si python-dotenv no estuviera instalado)
 try:
@@ -64,6 +65,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Licorería La Cava - API de Bases de Datos II")
 app.include_router(arquitectura_cluster.router)
 app.include_router(cluster_replicacion.router)
+app.include_router(espejo_replicacion.router)
 audit_user_id: ContextVar[str | None] = ContextVar("audit_user_id", default=None)
 audit_client_ip: ContextVar[str | None] = ContextVar("audit_client_ip", default=None)
 

@@ -290,9 +290,16 @@ def estado_enlace(enlace: dict) -> dict[str, Any]:
 
 @router.post("/api/replicacion/sincronizar")
 async def replicacion_sincronizar():
-    """Ejecuta una ronda de replicación en los 3 enlaces del anillo (en paralelo)."""
+    """Ejecuta una ronda en los 3 enlaces del anillo (en paralelo): primero el log de cambios, después el espejo completo."""
+    import espejo_replicacion
+
+    def ronda(enlace: dict) -> dict[str, Any]:
+        r = sincronizar_enlace(enlace)
+        r["espejo"] = espejo_replicacion.sincronizar_espejo(enlace)
+        return r
+
     t0 = time.perf_counter()
-    resultados = await asyncio.gather(*(asyncio.to_thread(sincronizar_enlace, e) for e in ANILLO))
+    resultados = await asyncio.gather(*(asyncio.to_thread(ronda, e) for e in ANILLO))
     return {"timestamp": datetime.now().isoformat(), "apiReplica": REPLICA_ID,
             "ms": round((time.perf_counter() - t0) * 1000, 1), "enlaces": resultados}
 

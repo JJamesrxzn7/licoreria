@@ -1458,6 +1458,15 @@ class _Participante2PC:
             self.cur = self.conn.cursor()
             self.cur.execute("SHOW max_prepared_transactions")
             self.pg_2pc = int(self.cur.fetchone()[0] or 0) > 0
+            if self.pg_2pc:
+                # Recuperación: una transacción preparada cuyo coordinador murió retiene bloqueos para siempre
+                self.cur.execute("SELECT gid FROM pg_prepared_xacts WHERE gid LIKE '2PC-%%' AND prepared < now() - interval '10 minutes'")
+                huerfanas = [r[0] for r in self.cur.fetchall()]
+                self.conn.rollback()
+                self.conn.autocommit = True
+                for gid in huerfanas:
+                    self.cur.execute(f"ROLLBACK PREPARED '{gid}'")
+                self.conn.autocommit = False
         else:
             self.conn, self.host = connect_mariadb_with_fallback(self.cfg)  # autocommit=True: XA maneja la transacción
             self.cur = self.conn.cursor()
